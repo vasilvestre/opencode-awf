@@ -21,7 +21,11 @@ It also records workflow-like work that no workflow caught, as proposals only.
    Each agent step calls the `opencode` shim, which asks a loopback broker to
    queue the prompt into the worker session. The worker model answers there;
    AWF reads the answer and continues. When the run ends, the plugin sends a
-   `<background-result kind="subagent">` message to the parent session.
+   `<background-result kind="subagent">` message to the parent session. The
+   notice carries the run status, loop passes, the last result line, any posted
+   URL, log commands and both session ids. It reads the result from AWF's
+   state file under `$XDG_DATA_HOME/awf/states` and drops the state text when
+   that file is missing.
 3. **Agents are told when to use AWF.** While workflows are installed, the
    plugin adds a rule to the system prompt of every agent whose tools include
    `awf_run`: check the `awf-*` skills and prefer `awf_run` before manual

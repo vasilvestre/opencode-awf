@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { formatRunResult, readRunDetails, summarizeState, workflowIdFromText } from '../lib/result.js'
+
+test('reads the workflow execution id from an AWF run log', () => {
+  assert.equal(workflowIdFromText('Workflow started: abc123\nWorkflow ID: 5c67dc51-9958-49f2-b741-57caa1f6126c\n'), '5c67dc51-9958-49f2-b741-57caa1f6126c')
+  assert.equal(workflowIdFromText('Workflow started: abc123\n'), 'abc123')
+  assert.equal(workflowIdFromText('no id here'), '')
+})
+
+test('summarizes loop passes, result text and posted URLs from AWF state', () => {
+  const state = {
+    States: {
+      rework: { Output: 'completed 3 iterations\n' },
+      notify: {
+        Output: 'Correction poussée sur owner/repo#33 : abc Title\n<https://github.com/owner/repo/pull/33>\n',
+      },
+      post: { Output: 'https://github.com/owner/repo/pull/33#issuecomment-123\n' },
+    },
+  }
+  const details = summarizeState(state)
+  assert.equal(details.loopPasses, 3)
+  assert.equal(details.summary, 'Correction poussée sur owner/repo#33 : abc Title')
+  assert.deepEqual(details.urls, [
+    'https://github.com/owner/repo/pull/33#issuecomment-123',
+    'https://github.com/owner/repo/pull/33',
+  ])
+  assert.deepEqual(summarizeState(undefined), { loopPasses: null, summary: '', urls: [] })
+})
+
+test('readRunDetails joins the log workflow id to its AWF state file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'awf-result-'))
+  const log = join(dir, 'run.log')
+  const id = '5c67dc51-9958-49f2-b741-57caa1f6126c'
+  writeFileSync(log, `Workflow ID: ${id}\n`)
+  writeFileSync(
+    join(dir, `${id}.json`),
+    JSON.stringify({
+      States: {
+        notify: { Output: 'Review postée sur owner/repo#9\n<https://github.com/owner/repo/pull/9>\n' },
+      },
+    }),
+  )
+  const details = readRunDetails({ logPath: log }, { storageDir: dir })
+  assert.equal(details.workflowId, id)
+  assert.equal(details.summary, 'Review postée sur owner/repo#9')
+  assert.deepEqual(details.urls, ['https://github.com/owner/repo/pull/9'])
+})
+
+test('formats a completed worker result with loop count, URL, logs and sessions', () => {
+  const text = formatRunResult({
+    workflow: 'review-pr',
+    runId: 'run-1',
+    status: 'completed',
+    workflowId: 'wf-1',
+    loopPasses: 2,
+    summary: 'Review postée sur owner/repo#9',
+    urls: ['https://github.com/owner/repo/pull/9'],
+    logPath: '/tmp/run.log',
+    parentSessionID: 'ses_parent',
+    workerSessionID: 'ses_worker',
+  })
+  assert.match(text, /AWF workflow review-pr \(run run-1\) completed\./)
+  assert.match(text, /Loop passes: 2\./)
+  assert.match(text, /Result: Review postée sur owner\/repo#9/)
+  assert.match(text, /Posted: https:\/\/github.com\/owner\/repo\/pull\/9/)
+  assert.match(text, /awf_status run="run-1"; awf status wf-1; log \/tmp\/run\.log/)
+  assert.match(text, /Sessions: parent ses_parent, worker ses_worker\./)
+})
+
+test('formats a failed worker result', () => {
+  const text = formatRunResult({ workflow: 'fix-issue', runId: 'run-2', status: 'failed', failure: 'exit 1' })
+  assert.match(text, /AWF workflow fix-issue \(run run-2\) failed: exit 1\./)
+})
