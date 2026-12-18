@@ -25,7 +25,8 @@ It also records workflow-like work that no workflow caught, as proposals only.
    The plugin never writes or installs a workflow.
 
 The dashboard, queue, watcher and workers of `opencode-dots` are not used.
-Shell steps still call the scripts in the dots checkout through `DOTS_HOME`.
+The plugin never guesses machine paths: set `dotsHome` and `stateDir` as
+options, or set `DOTS_HOME` and `STATE_DIR` in the environment.
 
 ## Requirements
 
@@ -33,9 +34,10 @@ Shell steps still call the scripts in the dots checkout through `DOTS_HOME`.
 - `awf` 0.13.1 or later with at least one installed workflow pack or global
   workflow.
 - `gh`, `git`, `jq` and whatever the workflow prompts need.
-- A dots checkout when the workflows call its `bin/` scripts. The plugin derives
-  `DOTS_HOME` from the `~/.config/awf/workflows` symlink, or reads `DOTS_HOME`,
-  or takes the `dotsHome` option.
+- A `DOTS_HOME` directory when the workflows call `bin/` scripts. The dots
+  packs call `$DOTS_HOME/bin/*` and read `$DOTS_HOME/model-presets.yaml`.
+  Set the `dotsHome` option or the `DOTS_HOME` variable. A pack ships no
+  `bin/`.
 
 ## Install
 
@@ -48,6 +50,7 @@ With the harness, add the plugin entry to `options.plugins.awf` and set
     {
       "package": "@vasilvestre/opencode-awf",
       "options": {
+        "pack": "my-pack",
         "dotsHome": "/path/to/opencode-dots",
         "stateDir": "/path/to/opencode-dots/state"
       }
@@ -65,11 +68,11 @@ The plugin does nothing when `awf` cannot be found.
 | `enabled` | `true` | Set `false` to keep the plugin inert. |
 | `awfBin` | `awf` | AWF executable. |
 | `opencodeBin` | resolved from `PATH` | Real `opencode` binary used for non-`run` AWF calls and preflight. |
-| `pack` | `DOTS_PACK` or `~/.config/dots/pack.env` | Pack whose copy of a duplicated workflow name wins. |
+| `pack` | `AWF_PACK` | Pack whose copy of a duplicated workflow name wins. |
 | `packsDir` | `~/.local/share/awf/workflow-packs` | Installed workflow packs. |
 | `workflowsDir` | `~/.config/awf/workflows` | Global workflows. |
-| `dotsHome` | `DOTS_HOME` or the workflows symlink parent | Dots checkout for `bin/` scripts. |
-| `stateDir` | `STATE_DIR` or `<dotsHome>/state` | Run artifacts directory. |
+| `dotsHome` | `DOTS_HOME` | Exported as `DOTS_HOME` to workflow shell steps. |
+| `stateDir` | `STATE_DIR` | Exported as `STATE_DIR` and used as the run working directory. |
 | `dataDir` | `~/.local/share/opencode/awf` | Run status, logs and gap records. |
 | `shimDir` | `<dataDir>/bin` | Where the `opencode` shim is written. |
 | `skills` | `true` | Generate and refresh workflow skills. |

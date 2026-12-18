@@ -36,6 +36,8 @@ work as proposals.
   the `awf_gaps` tool reads it.
 - **The shim never recurses.** It resolves the real `opencode` binary skipping
   its own directory and passes non-`run` calls through unchanged.
+- **No guessed machine paths.** The plugin reads only AWF state and explicit
+  options or environment variables. It never sniffs for a dots checkout.
 - **Test the bridge without a real session.** `test/plugin.test.mjs` runs a
   fake `awf` that calls the shim and a fake session context that answers.
 

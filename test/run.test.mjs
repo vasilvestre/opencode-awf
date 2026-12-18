@@ -69,7 +69,6 @@ test('a workflow run spawns awf with the shim environment and records status', a
     dataDir: join(dir, 'data'),
     shimDir: join(dir, 'shim'),
     stateDir: join(dir, 'state'),
-    dotsHome: '',
     opencodeBin: '/bin/true',
     sessionSteps: true,
   }
