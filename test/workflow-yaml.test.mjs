@@ -54,9 +54,42 @@ test('builds one auto-invoke skill per workflow', () => {
   assert.equal(skill.name, 'awf-review-pr')
   assert.equal(skill.autoinvoke, true)
   assert.equal(skill.path, '/tmp/review-pr.yaml')
-  assert.match(skill.description, /review a pull request/i)
+  assert.match(skill.description, /Runs the AWF review-pr workflow/)
+  assert.match(skill.description, /Use when/)
+  assert.match(skill.description, /Do not use/)
+  assert.equal(skill.description.includes('\n'), false)
   assert.match(skill.content, /`awf_run`/)
   assert.match(skill.content, /"workflow": "review-pr"/)
+})
+
+test('skill body hides internal inputs, auto-fills sha and suggests dry_run', () => {
+  const workflow = {
+    name: 'review-pr',
+    path: '/tmp/review-pr.yaml',
+    inputs: [
+      { name: 'repo', type: 'string', required: true },
+      { name: 'pr', type: 'string', required: true },
+      { name: 'sha', type: 'string', required: true },
+      { name: 'dry_run', type: 'boolean', required: false, description: 'no side effects' },
+      { name: 'provider', type: 'string', required: false },
+      { name: 'review_model', type: 'string', required: false },
+      { name: 'autonomy', type: 'string', required: false },
+      { name: 'sandbox', type: 'string', required: false },
+    ],
+  }
+  const skill = buildSkill(workflow)
+  assert.match(skill.content, /`sha` \(auto-filled/)
+  assert.doesNotMatch(skill.content, /review_model|provider|autonomy|sandbox/)
+  assert.match(skill.content, /"dry_run": "true"/)
+  assert.match(skill.content, /\{\n  "workflow": "review-pr",\n  "inputs": \{\n    "repo": "owner\/repo",\n    "pr": "123"\n  \}\n\}/)
+})
+
+test('skill names follow the lowercase hyphen convention and stay under 64 chars', () => {
+  assert.equal(skillName('custom_thing'), 'awf-custom-thing')
+  const long = skillName('this_is_a_very_long_workflow_name_that_keeps_going_and_going_forever')
+  assert.match(long, /^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  assert.equal(long.length <= 64, true)
+  assert.equal(long.includes('--'), false)
 })
 
 test('falls back to the workflow summary for unknown names', () => {
@@ -66,7 +99,7 @@ test('falls back to the workflow summary for unknown names', () => {
     summary: 'Does a custom thing across files. More text.',
     inputs: [],
   }
-  assert.equal(skillName('custom_thing'), 'awf-custom_thing')
-  assert.match(workflowDescription(workflow), /custom_thing: Does a custom thing/)
+  assert.equal(skillName('custom_thing'), 'awf-custom-thing')
+  assert.match(workflowDescription(workflow), /custom_thing workflow: Does a custom thing/)
   assert.match(buildSkill(workflow).content, /- none/)
 })
