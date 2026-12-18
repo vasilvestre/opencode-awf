@@ -20,6 +20,9 @@ function harness() {
   const skills = []
   const tools = new Map()
   const prompts = []
+  const synthetics = []
+  const agents = new Map()
+  const sessions = []
   const toolHooks = new Map()
   const sessionHooks = new Map()
   let skillTransform
@@ -27,6 +30,23 @@ function harness() {
 
   const ctx = {
     options: {},
+    agent: {
+      transform: async (callback) => {
+        callback({
+          update: (id, update) => {
+            const agent = agents.get(id) ?? {
+              id,
+              name: id,
+              mode: 'primary',
+              hidden: false,
+              permissions: [],
+            }
+            agents.set(id, agent)
+            update(agent)
+          },
+        })
+      },
+    },
     skill: {
       transform: async (callback) => {
         skillTransform = callback
@@ -55,9 +75,18 @@ function harness() {
       hook: async (name, callback) => toolHooks.set(name, callback),
     },
     session: {
+      create: async (input) => {
+        sessions.push(input)
+        return { id: 'ses_worker', ...input }
+      },
+      get: async () => ({ id: 'ses_1', model: { providerID: 'test', id: 'model' } }),
       prompt: async (input) => {
         prompts.push(input)
         return { id: 'msg_1', sessionID: input.sessionID }
+      },
+      synthetic: async (input) => {
+        synthetics.push(input)
+        return { id: 'syn_1', sessionID: input.sessionID }
       },
       context: async () => ({
         data: [
@@ -75,10 +104,10 @@ function harness() {
       hook: async (name, callback) => sessionHooks.set(name, callback),
     },
   }
-  return { ctx, skills, tools, prompts, toolHooks, sessionHooks }
+  return { ctx, skills, tools, prompts, synthetics, agents, sessions, toolHooks, sessionHooks }
 }
 
-test('setup registers skills, tools and runs an agent step inside the session', async () => {
+test('setup registers the worker, skills and tools, then runs an agent step in the worker', async () => {
   const root = mkdtempSync(join(tmpdir(), 'awf-plugin-'))
   const packsDir = join(root, 'packs')
   const workflowsDir = join(root, 'workflows')
@@ -143,6 +172,10 @@ exit 1
   const cleanup = await plugin.setup(h.ctx)
   assert.equal(h.skills.length, 1)
   assert.equal(h.skills[0].id, 'awf-demo')
+  const worker = h.agents.get('awf-worker')
+  assert.equal(worker.mode, 'subagent')
+  assert.equal(worker.hidden, true)
+  assert.ok(worker.permissions.some((rule) => rule.action === 'awf_run' && rule.effect === 'deny'))
   assert.ok(h.tools.has('awf_run'))
   assert.ok(h.tools.has('awf_status'))
   assert.ok(h.tools.has('awf_follow'))
@@ -155,6 +188,12 @@ exit 1
     { sessionID: 'ses_1' },
   )
   assert.match(result.content, /Started demo/)
+  assert.equal(result.metadata.workerSessionID, 'ses_worker')
+  assert.equal(h.sessions.length, 1)
+  assert.equal(h.sessions[0].agent, 'awf-worker')
+  assert.equal(h.sessions[0].title, 'AWF demo')
+  assert.deepEqual(h.sessions[0].model, { providerID: 'test', id: 'model' })
+  assert.equal(h.sessions[0].metadata.parentSessionID, 'ses_1')
   const runId = result.metadata.runId
 
   const deadline = Date.now() + 5000
@@ -166,14 +205,24 @@ exit 1
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   assert.equal(status, 'completed')
+  while (!h.synthetics.length && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.equal(h.synthetics.length, 1)
+  assert.equal(h.synthetics[0].sessionID, 'ses_1')
+  assert.match(h.synthetics[0].text, /background-result kind="subagent"/)
+  assert.match(h.synthetics[0].text, /ses_worker/)
+  assert.match(h.synthetics[0].text, /state="completed"/)
+  assert.equal(h.synthetics[0].metadata.workerSessionID, 'ses_worker')
   assert.equal(h.prompts.length, 1)
   assert.equal(h.prompts[0].delivery, 'queue')
-  assert.equal(h.prompts[0].sessionID, 'ses_1')
+  assert.equal(h.prompts[0].sessionID, 'ses_worker')
   assert.equal(h.prompts[0].text, 'agent step prompt')
   const log = readFileSync(join(root, 'data', 'runs', `${runId}.log`), 'utf8')
   assert.equal(log.includes('workflow answer'), true)
   assert.match(readFileSync(capture, 'utf8'), /demo\.yaml/)
   const statusText = await h.tools.get('awf_status').execute({ run: runId })
   assert.match(statusText.content, /completed/)
+  assert.match(statusText.content, /worker ses_worker/)
   await cleanup()
 })

@@ -1,9 +1,10 @@
 # opencode-awf
 
-Runs installed AWF workflows in the current OpenCode session. It turns every
-installed workflow into a generated skill, starts the workflow from the
-conversation, and keeps each agent step in the same conversation instead of
-launching a second OpenCode session.
+Runs installed AWF workflows in a dedicated AWF worker subagent, launched
+from the current OpenCode session. It turns every installed workflow into a
+generated skill, starts the workflow from the conversation, and runs each
+agent step in the worker session while the parent session waits for the
+completion notice.
 
 It also records workflow-like work that no workflow caught, as proposals only.
 
@@ -13,11 +14,14 @@ It also records workflow-like work that no workflow caught, as proposals only.
    `awf workflow list` and generates one auto-invoking skill per installed
    workflow. Each skill names the trigger, lists the inputs, and shows an
    `awf_run` example. The skills refresh when the workflow packs change.
-2. **`awf_run` starts a workflow in this session.** The plugin runs
+2. **`awf_run` starts a workflow in a dedicated worker subagent.** The plugin
+   registers a hidden `awf-worker` subagent and opens one worker session per
+   run, using the same model as the parent session when it has one. It runs
    `awf run <workflow file>` in the background. AWF shell steps run normally.
    Each agent step calls the `opencode` shim, which asks a loopback broker to
-   queue the prompt into the current session. The model answers in the same
-   conversation; AWF reads the answer and continues.
+   queue the prompt into the worker session. The worker model answers there;
+   AWF reads the answer and continues. When the run ends, the plugin sends a
+   `<background-result kind="subagent">` message to the parent session.
 3. **Uncaught work is recorded.** Tool calls are classified (`gh pr view`,
    `gh pr create`, `git rebase`, and a few others). On idle, a session that did
    workflow-like work without `awf_run` gets a JSONL record in
@@ -84,20 +88,21 @@ The plugin does nothing when `awf` cannot be found.
 
 | Tool | What it does |
 | --- | --- |
-| `awf_run` | Start a workflow with `{ workflow, inputs }`. It returns immediately; end your turn so the queued step can run. |
-| `awf_status` | Show recent runs, their status and log path. Pass `run` for the log tail. |
+| `awf_run` | Start a workflow with `{ workflow, inputs }` in a dedicated `awf-worker` subagent session. It returns immediately; a background-result arrives when the run ends. |
+| `awf_status` | Show recent runs, their status, worker session and log path. Pass `run` for the log tail. |
 | `awf_follow` | Show one run status and log tail. Set `waitMs` to wait up to 15 seconds for new output or a status change. |
 | `awf_gaps` | Show uncovered signatures (with a suggested workflow name) and missed existing workflows. |
 
 ## Limits to know
 
-- **In-session steps run with the session's tools and trust.** A workflow that
-  reads an untrusted pull request or issue puts that text in your own session.
-  The separate dots worker session is more isolated. Keep permissions tight
-  and use `provider=opencode` only.
-- **One model, one conversation.** AWF's model inputs are ignored for agent
-  steps because the current session's model answers. Reviewer and fixer steps
-  therefore share the same model and the full conversation history.
+- **Worker steps run with the user's tools and trust.** The worker session
+  is a separate conversation, not a sandbox. It uses the same permission
+  config, and a workflow that reads an untrusted pull request or issue puts
+  that text in front of the model. Keep permissions tight and use
+  `provider=opencode` only.
+- **One model, one worker conversation.** AWF's model inputs are ignored for
+  agent steps because the worker session's model answers. Reviewer and fixer
+  steps share that worker session and model.
 - **Only `provider=opencode` is bridged.** A workflow with `provider=claude` is
   rejected before it starts. The shim passes other `opencode` subcommands to the
   real CLI.
@@ -108,6 +113,9 @@ The plugin does nothing when `awf` cannot be found.
   would block the queued agent step that the session must answer.
 - **Gap detection is heuristic.** It classifies shell commands, not intent, and
   writes proposals only.
+- **Each run opens a worker session.** The `awf-worker` subagent is hidden
+  from the subagent picker and cannot call `awf_run`. The worker session stays
+  in the session list for inspection.
 
 ## Test
 

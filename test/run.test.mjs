@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -91,4 +91,76 @@ test('a workflow run spawns awf with the shim environment and records status', a
   assert.match(args, /--input\nself_review=on/)
   assert.match(args, /shim/)
   assert.match(args, new RegExp(tokens[0]))
+})
+
+test('a workflow run launches an AWF worker session and notifies the parent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'awf-worker-'))
+  const awf = join(dir, 'awf')
+  writeFileSync(
+    awf,
+    '#!/bin/sh\nprintf "%s\\n" "$@" > "$AWF_WORKER_CAPTURE"\nprintf "session=%s\\n" "$OPENCODE_AWF_SESSION" >> "$AWF_WORKER_CAPTURE"\n',
+  )
+  chmodSync(awf, 0o755)
+  const capture = join(dir, 'capture.txt')
+  process.env.AWF_WORKER_CAPTURE = capture
+  try {
+    const created = []
+    const synthetics = []
+    const metas = []
+    const ctx = {
+      session: {
+        get: async ({ sessionID }) => ({ id: sessionID, model: { providerID: 'p', id: 'm' } }),
+        create: async (input) => {
+          created.push(input)
+          return { id: 'ses_worker' }
+        },
+        synthetic: async (input) => {
+          synthetics.push(input)
+          return { id: 'syn_1' }
+        },
+      },
+    }
+    const config = {
+      awfBin: awf,
+      dataDir: join(dir, 'data'),
+      shimDir: join(dir, 'shim'),
+      stateDir: join(dir, 'state'),
+      opencodeBin: '/bin/true',
+    }
+    const broker = {
+      url: 'http://127.0.0.1:9',
+      register: (_token, meta) => metas.push(meta),
+      unregister: () => {},
+    }
+    const manager = createRunManager({ ctx, config, broker })
+    await manager.start({ workflow, inputs: { repo: 'o/r', issue: '1' }, sessionID: 's1' })
+    const deadline = Date.now() + 5000
+    while (manager.recentRuns(1)[0]?.status === 'running' && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    while (!synthetics.length && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.deepEqual(created, [
+      {
+        title: 'AWF fix-issue',
+        agent: 'awf-worker',
+        model: { providerID: 'p', id: 'm' },
+        metadata: { source: 'awf', workflow: 'fix-issue', parentSessionID: 's1' },
+      },
+    ])
+    assert.equal(metas[0].sessionID, 'ses_worker')
+    const run = manager.recentRuns(1)[0]
+    assert.equal(run.status, 'completed')
+    assert.equal(run.workerSessionID, 'ses_worker')
+    assert.equal(manager.isWorkflowActive('s1'), false)
+    assert.equal(manager.isWorkflowActive('ses_worker'), false)
+    assert.match(readFileSync(capture, 'utf8'), /session=ses_worker/)
+    assert.equal(synthetics.length, 1)
+    assert.equal(synthetics[0].sessionID, 's1')
+    assert.match(synthetics[0].text, /background-result kind="subagent" sessionID="ses_worker" state="completed"/)
+    assert.equal(synthetics[0].metadata.workerSessionID, 'ses_worker')
+  } finally {
+    delete process.env.AWF_WORKER_CAPTURE
+  }
 })

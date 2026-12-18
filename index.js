@@ -1,8 +1,8 @@
 // opencode-awf — OpenCode v2 plugin.
 //
 // Turns installed AWF workflows into auto-maintained skills, starts a workflow
-// from the current session, and keeps each agent step in the same conversation
-// through a loopback broker and a tiny `opencode` shim.
+// in a dedicated AWF worker subagent, and runs each agent step there through a
+// loopback broker and a tiny `opencode` shim.
 //
 // It also watches tool calls for manual work that no workflow caught and writes
 // a proposal record on idle. Proposals never edit or install a workflow.
@@ -15,7 +15,7 @@ import { discoverCatalog, findWorkflow, inputSignature } from './lib/catalog.js'
 import { resolveConfig } from './lib/config.js'
 import { createGapTracker, summarizeGaps } from './lib/gaps.js'
 import { followRun, formatRun, pickRun } from './lib/follow.js'
-import { createRunManager, resolveExecutable } from './lib/run.js'
+import { createRunManager, resolveExecutable, WORKER_AGENT } from './lib/run.js'
 import { buildSkill } from './lib/skills.js'
 
 function runToolDescription(catalog) {
@@ -23,10 +23,10 @@ function runToolDescription(catalog) {
     ? catalog.workflows.map(inputSignature).join(', ')
     : 'none'
   return (
-    'Run an installed AWF workflow in this session instead of doing its steps by hand. ' +
+    'Run an installed AWF workflow in a dedicated AWF worker subagent instead of doing its steps by hand. ' +
     `Available: ${list}. ` +
-    'The workflow shell steps run in the background. Each agent step is queued as a message in this conversation; ' +
-    'after this tool returns, end your turn so the first queued prompt can run.'
+    'The workflow shell steps run in the background and each agent step runs in the worker session. ' +
+    'When the run ends, a background-result is sent back to this session.'
   )
 }
 
@@ -96,6 +96,23 @@ export default {
       return
     }
     log('setup', { outcome: 'ready', workflows: catalog.workflows.length, activePack: catalog.activePack })
+
+    if (ctx.agent?.transform) {
+      await ctx.agent.transform((editor) => {
+        editor.update(WORKER_AGENT, (agent) => {
+          agent.name = 'AWF Worker'
+          agent.mode = 'subagent'
+          agent.hidden = true
+          agent.description =
+            'Runs one AWF workflow agent step in its own session. Start workflows with awf_run instead of delegating to this agent.'
+          agent.instructions =
+            'You are the dedicated AWF workflow worker. Each user message is one agent step from an AWF workflow. ' +
+            'Do the step with your tools and reply with the result the workflow needs. ' +
+            'Never call awf_run, and never ask the user questions.'
+          agent.permissions.push({ action: 'awf_run', resource: '*', effect: 'deny' })
+        })
+      })
+    }
 
     let generatedSkills = config.skills ? catalog.workflows.map(buildSkill) : []
     let previousSkillIDs = new Set()
@@ -179,11 +196,18 @@ export default {
           }
           if (!runs) throw new Error('the in-session AWF runner is not available')
           const started = await runs.start({ workflow, inputs: input?.inputs ?? {}, sessionID: context.sessionID })
+          const where = started.workerSessionID
+            ? ` in AWF worker ${started.workerSessionID}`
+            : ' in this session'
           return {
             content:
-              `Started ${started.workflow} (run ${started.runId}). Its agent steps will be queued into this conversation. ` +
-              'End your turn now so the first prompt can run. Use awf_status to inspect the run later.',
-            metadata: { runId: started.runId, workflow: started.workflow },
+              `Started ${started.workflow} (run ${started.runId})${where}. Its agent steps run in the worker. ` +
+              'End your turn; you will receive a background-result when the run ends. Use awf_status to inspect the run.',
+            metadata: {
+              runId: started.runId,
+              workflow: started.workflow,
+              ...(started.workerSessionID ? { workerSessionID: started.workerSessionID } : {}),
+            },
           }
         },
       })

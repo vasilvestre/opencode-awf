@@ -3,21 +3,20 @@
 ## What this repo ships
 
 One OpenCode plugin, `@vasilvestre/opencode-awf`. It turns installed AWF
-workflows into skills, runs a workflow from the current session with its agent
-steps queued into the same conversation, and records uncaught workflow-like
-work as proposals.
+workflows into skills, runs a workflow from the current session in a dedicated
+`awf-worker` subagent, and records uncaught workflow-like work as proposals.
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `index.js` | Plugin setup: skills, tools, broker, gaps hooks, watchers |
+| `index.js` | Plugin setup: `awf-worker` agent, skills, tools, broker, gaps hooks, watchers |
 | `lib/workflow-yaml.js` | Minimal workflow YAML reader for name, comments, inputs |
 | `lib/catalog.js` | Runs `awf workflow list`, resolves active pack and paths |
 | `lib/skills.js` | Builds one auto-invoke skill per workflow |
 | `lib/delivery.js` | Pure helpers around queued prompt results |
 | `lib/broker.js` | Loopback HTTP broker that queues prompts in the session and waits |
-| `lib/run.js` | Input preparation, `awf run` spawn, run status and log tail |
+| `lib/run.js` | Input preparation, `awf-worker` session launch, `awf run` spawn, parent notice |
 | `lib/follow.js` | Run status formatting and bounded log follow |
 | `lib/shim.js` | Writes the executable `opencode` shim |
 | `shim/opencode.mjs` | Intercepts `opencode run`, passes other subcommands through |
@@ -27,8 +26,12 @@ work as proposals.
 
 - **AWF owns the state machine.** The plugin never reimplements steps or edits
   workflow YAML. It starts `awf run <workflow file>` and bridges agent steps.
-- **Agent steps stay in the session.** Only the `opencode` provider is
-  bridged. Other providers fail clearly instead of opening another session.
+- **Agent steps run in a dedicated worker subagent.** The plugin registers a
+  hidden `awf-worker` subagent, opens one worker session per run, and routes
+  agent steps to it through the broker. The worker cannot call `awf_run`, and
+  the parent session receives one background-result when the run ends. Only
+  the `opencode` provider is bridged; other providers fail clearly instead of
+  opening another session.
 - **The broker binds loopback only and requires a per-run token.** A request
   without a live token gets 403. Never accept a token from the model or args.
 - **No gap record stores prompt text, command lines or secret values.** Records
