@@ -1,0 +1,61 @@
+# AGENTS.md
+
+## What this repo ships
+
+One OpenCode plugin, `@vasilvestre/opencode-awf`. It turns installed AWF
+workflows into skills, runs a workflow from the current session with its agent
+steps queued into the same conversation, and records uncaught workflow-like
+work as proposals.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `index.js` | Plugin setup: skills, tools, broker, gaps hooks, watchers |
+| `lib/workflow-yaml.js` | Minimal workflow YAML reader for name, comments, inputs |
+| `lib/catalog.js` | Runs `awf workflow list`, resolves active pack and paths |
+| `lib/skills.js` | Builds one auto-invoke skill per workflow |
+| `lib/delivery.js` | Pure helpers around queued prompt results |
+| `lib/broker.js` | Loopback HTTP broker that queues prompts in the session and waits |
+| `lib/run.js` | Input preparation, `awf run` spawn, run status and log tail |
+| `lib/shim.js` | Writes the executable `opencode` shim |
+| `shim/opencode.mjs` | Intercepts `opencode run`, passes other subcommands through |
+| `lib/gaps.js` | Command classifier, JSONL gap tracker and summary |
+
+## Hard rules
+
+- **AWF owns the state machine.** The plugin never reimplements steps or edits
+  workflow YAML. It starts `awf run <workflow file>` and bridges agent steps.
+- **Agent steps stay in the session.** Only the `opencode` provider is
+  bridged. Other providers fail clearly instead of opening another session.
+- **The broker binds loopback only and requires a per-run token.** A request
+  without a live token gets 403. Never accept a token from the model or args.
+- **No gap record stores prompt text, command lines or secret values.** Records
+  hold the session id, signature names and matched workflow names only.
+- **Gap detection never creates or installs a workflow.** It writes JSONL and
+  the `awf_gaps` tool reads it.
+- **The shim never recurses.** It resolves the real `opencode` binary skipping
+  its own directory and passes non-`run` calls through unchanged.
+- **Test the bridge without a real session.** `test/plugin.test.mjs` runs a
+  fake `awf` that calls the shim and a fake session context that answers.
+
+## Before you commit
+
+```sh
+npm test
+```
+
+## Release
+
+The `Release` workflow publishes when the `package.json` version is absent
+from npm. Bump first, push second.
+
+```sh
+npm version patch --no-git-tag-version
+git add -A && git commit -m "chore: release X.Y.Z"
+git push origin main
+```
+
+## Commits
+
+Imperative subject, 72 characters or fewer, no trailing period.

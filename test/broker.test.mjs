@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createBroker } from '../lib/broker.js'
+
+function fakeCtx(prompts, contexts) {
+  let call = 0
+  return {
+    session: {
+      async prompt(input) {
+        prompts.push(input)
+        return { id: 'msg_1', sessionID: input.sessionID }
+      },
+      async context() {
+        return contexts[call++] ?? contexts.at(-1)
+      },
+    },
+  }
+}
+
+test('broker queues a prompt and waits for the assistant text', async () => {
+  const prompts = []
+  const messages = [
+    { id: 'user', type: 'user', content: [{ type: 'text', text: 'x' }] },
+    { id: 'msg_1', type: 'user', content: [{ type: 'text', text: 'workflow prompt' }] },
+    { id: 'msg_2', type: 'assistant', content: [{ type: 'text', text: 'answer' }], finish: 'stop', time: { completed: 2 } },
+  ]
+  const broker = createBroker({ ctx: fakeCtx(prompts, [{ data: messages }]), stepTimeoutMs: 5000 })
+  const url = await broker.listen()
+  broker.register('tok', { sessionID: 's1', runID: 'r1', workflow: 'review-pr' })
+  const response = await fetch(`${url}/step`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'tok', text: 'workflow prompt' }),
+  })
+  assert.deepEqual(await response.json(), { ok: true, text: 'answer' })
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].delivery, 'queue')
+  assert.equal(prompts[0].sessionID, 's1')
+  await broker.close()
+})
+
+test('broker rejects an unknown token', async () => {
+  const broker = createBroker({ ctx: fakeCtx([], [[]]), stepTimeoutMs: 1000 })
+  const url = await broker.listen()
+  const response = await fetch(`${url}/step`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'nope', text: 'hi' }),
+  })
+  assert.equal(response.status, 403)
+  await broker.close()
+})
+
+test('the opencode shim posts the prompt to the broker and emits NDJSON', async () => {
+  const seen = []
+  const http = await import('node:http')
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk) => (body += chunk))
+    req.on('end', () => {
+      seen.push(JSON.parse(body))
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, text: 'shimmed answer' }))
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${server.address().port}`
+  const dir = mkdtempSync(join(tmpdir(), 'awf-shimtest-'))
+  const fakeOpenCode = join(dir, 'opencode-real')
+  writeFileSync(fakeOpenCode, '#!/bin/sh\necho passthrough "$@"\n')
+  chmodSync(fakeOpenCode, 0o755)
+  const shim = new URL('../shim/opencode.mjs', import.meta.url).pathname
+  const child = spawn(process.execPath, [shim, 'run', 'the prompt', '--format', 'json'], {
+    env: {
+      ...process.env,
+      OPENCODE_AWF_BROKER: url,
+      OPENCODE_AWF_TOKEN: 'tok',
+      OPENCODE_AWF_SESSION: 'ses_1',
+      OPENCODE_AWF_REAL_BIN: fakeOpenCode,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (chunk) => (stdout += chunk))
+  child.stderr.on('data', (chunk) => (stderr += chunk))
+  const code = await new Promise((resolve) => child.on('exit', resolve))
+  assert.equal(code, 0, stderr)
+  assert.deepEqual(seen, [{ token: 'tok', text: 'the prompt' }])
+  const events = stdout.trim().split('\n').map((line) => JSON.parse(line))
+  assert.equal(events[0].type, 'step_start')
+  assert.equal(events[0].sessionID, 'ses_1')
+  assert.deepEqual(events[1], { type: 'text', part: { text: 'shimmed answer' } })
+  assert.equal(events.at(-1).type, 'step_finish')
+  await new Promise((resolve) => server.close(resolve))
+})

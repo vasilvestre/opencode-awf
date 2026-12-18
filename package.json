@@ -1,0 +1,45 @@
+{
+  "name": "@vasilvestre/opencode-awf",
+  "version": "0.1.0",
+  "description": "Runs installed AWF workflows in the current OpenCode session, turns them into auto-maintained skills, and records work no workflow caught.",
+  "license": "MIT",
+  "author": {
+    "name": "vasilvestre",
+    "url": "https://github.com/vasilvestre"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "shim",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@vasilvestre/opencode-plugin-kit": "^0.1.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vasilvestre/opencode-awf.git"
+  },
+  "homepage": "https://github.com/vasilvestre/opencode-awf#readme",
+  "bugs": {
+    "url": "https://github.com/vasilvestre/opencode-awf/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "awf",
+    "workflow"
+  ]
+}

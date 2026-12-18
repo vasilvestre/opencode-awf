@@ -1,0 +1,288 @@
+// opencode-awf — OpenCode v2 plugin.
+//
+// Turns installed AWF workflows into auto-maintained skills, starts a workflow
+// from the current session, and keeps each agent step in the same conversation
+// through a loopback broker and a tiny `opencode` shim.
+//
+// It also watches tool calls for manual work that no workflow caught and writes
+// a proposal record on idle. Proposals never edit or install a workflow.
+
+import { existsSync, watch } from 'node:fs'
+import { join } from 'node:path'
+import { makeLogger } from '@vasilvestre/opencode-plugin-kit'
+import { createBroker } from './lib/broker.js'
+import { discoverCatalog, findWorkflow, inputSignature } from './lib/catalog.js'
+import { resolveConfig } from './lib/config.js'
+import { createGapTracker, summarizeGaps } from './lib/gaps.js'
+import { createRunManager, resolveExecutable, tailLog } from './lib/run.js'
+import { buildSkill } from './lib/skills.js'
+
+function runToolDescription(catalog) {
+  const list = catalog.workflows.length
+    ? catalog.workflows.map(inputSignature).join(', ')
+    : 'none'
+  return (
+    'Run an installed AWF workflow in this session instead of doing its steps by hand. ' +
+    `Available: ${list}. ` +
+    'The workflow shell steps run in the background. Each agent step is queued as a message in this conversation; ' +
+    'after this tool returns, end your turn so the first queued prompt can run.'
+  )
+}
+
+function runInputSchema(catalog) {
+  const names = catalog.workflows.map((workflow) => workflow.name)
+  return {
+    type: 'object',
+    properties: {
+      workflow: { type: 'string', ...(names.length ? { enum: names } : {}) },
+      inputs: {
+        type: 'object',
+        additionalProperties: { type: 'string' },
+        description: 'Workflow inputs as strings, for example { "repo": "owner/name", "pr": "123" }.',
+      },
+    },
+    required: ['workflow'],
+    additionalProperties: false,
+  }
+}
+
+function recentStatus(runs, input) {
+  if (!runs) return 'The AWF runner is not available in this session.'
+  const list = runs.recentRuns(10)
+  if (!list.length) return 'No AWF workflow has been started by this plugin yet.'
+  const wanted = typeof input?.run === 'string' ? input.run : ''
+  const match = wanted
+    ? list.find((run) => run.id === wanted || run.id.startsWith(wanted))
+    : null
+  if (wanted && !match) return `No run matches "${wanted}".`
+  const selected = match ? [match] : list
+  return selected
+    .map((run) => {
+      const lines = [
+        `${run.id} ${run.workflow} ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` (exit ${run.exitCode})`}`,
+        `  started ${run.startedAt}${run.endedAt ? `, ended ${run.endedAt}` : ''}`,
+        `  log ${run.logPath}`,
+      ]
+      if (match) {
+        const tail = tailLog(run.logPath, Number.isInteger(input?.lines) ? input.lines : 20)
+        if (tail) lines.push('', tail)
+      }
+      return lines.join('\n')
+    })
+    .join('\n\n')
+}
+
+function gapsReport(dataDir, input) {
+  const limit = Number.isInteger(input?.limit) && input.limit > 0 ? Math.min(input.limit, 500) : 100
+  const summary = summarizeGaps(dataDir, limit)
+  if (summary.total === 0) return 'No uncaught work recorded yet. Proposals appear after a session does workflow-like work without awf_run.'
+  const lines = [
+    `Records: ${summary.total}`,
+    '',
+    'Uncovered work (no workflow covers it):',
+    ...(summary.uncovered.length
+      ? summary.uncovered.map((entry) => `- ${entry.signature}: ${entry.sessions} session(s), suggested workflow name: ${entry.suggested}`)
+      : ['- none']),
+    '',
+    'Matched an existing workflow but awf_run was not used:',
+    ...(summary.missed.length
+      ? summary.missed.map((entry) => `- ${entry.workflow}: ${entry.sessions} session(s)`)
+      : ['- none']),
+    '',
+    'Proposals are recorded only; create a workflow in your pack when a pattern repeats.',
+  ]
+  return lines.join('\n')
+}
+
+export default {
+  id: 'vasilvestre.opencode-awf',
+  async setup(ctx) {
+    const config = resolveConfig(ctx)
+    if (!config.enabled) return
+    const log = makeLogger('opencode-awf', ctx.options)
+    config.opencodeBin = ctx.options?.opencodeBin || resolveExecutable('opencode', process.env.PATH, [config.shimDir]) || ''
+
+    let catalog = await discoverCatalog(config)
+    if (!catalog.available) {
+      log('setup', { outcome: 'disabled', reason: 'awf_unavailable' })
+      return
+    }
+    log('setup', { outcome: 'ready', workflows: catalog.workflows.length, activePack: catalog.activePack })
+
+    let generatedSkills = config.skills ? catalog.workflows.map(buildSkill) : []
+    let previousSkillIDs = new Set()
+    const watchers = new Map()
+
+    let broker = createBroker({ ctx, log, stepTimeoutMs: config.stepTimeoutMs })
+    try {
+      await broker.listen()
+    } catch (error) {
+      log('broker', { status: 'failed' })
+      broker = undefined
+    }
+    const runs = broker ? createRunManager({ ctx, config, broker, log }) : undefined
+
+    const tracker = config.gaps
+      ? createGapTracker({
+          dataDir: config.dataDir,
+          log,
+          isWorkflowActive: (sessionID) => runs?.isWorkflowActive(sessionID) ?? false,
+        })
+      : undefined
+
+    if (config.skills) {
+      await ctx.skill.transform((editor) => {
+        const owned = new Set(previousSkillIDs)
+        const existing = new Set(editor.list().map((skill) => skill.id).filter((id) => !owned.has(id)))
+        for (const id of previousSkillIDs) editor.remove(id)
+        const next = new Set()
+        for (const skill of generatedSkills) {
+          if (existing.has(skill.id)) continue
+          editor.add(skill)
+          next.add(skill.id)
+        }
+        previousSkillIDs = next
+      })
+    }
+
+    let refreshing = null
+    async function refreshCatalog() {
+      if (refreshing) return refreshing
+      refreshing = (async () => {
+        const next = await discoverCatalog(config)
+        if (!next.available) return catalog
+        catalog = next
+        if (config.skills) {
+          generatedSkills = catalog.workflows.map(buildSkill)
+          try {
+            await ctx.skill.reload()
+          } catch {
+            // a reload failure keeps the previous skills
+          }
+        }
+        try {
+          await ctx.tool.reload()
+        } catch {
+          // a reload failure keeps the previous tool list
+        }
+        log('catalog', { workflows: catalog.workflows.length, activePack: catalog.activePack })
+        return catalog
+      })().finally(() => {
+        refreshing = null
+      })
+      return refreshing
+    }
+
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: 'awf_run',
+        description: runToolDescription(catalog),
+        options: { codemode: false },
+        input: runInputSchema(catalog),
+        execute: async (input, context) => {
+          let workflow = findWorkflow(catalog, input?.workflow)
+          if (!workflow) {
+            await refreshCatalog()
+            workflow = findWorkflow(catalog, input?.workflow)
+          }
+          if (!workflow) {
+            const available = catalog.workflows.map((item) => item.name).join(', ')
+            throw new Error(`unknown workflow "${input?.workflow ?? ''}"${available ? `; available: ${available}` : ''}`)
+          }
+          if (!runs) throw new Error('the in-session AWF runner is not available')
+          const started = await runs.start({ workflow, inputs: input?.inputs ?? {}, sessionID: context.sessionID })
+          return {
+            content:
+              `Started ${started.workflow} (run ${started.runId}). Its agent steps will be queued into this conversation. ` +
+              'End your turn now so the first prompt can run. Use awf_status to inspect the run later.',
+            metadata: { runId: started.runId, workflow: started.workflow },
+          }
+        },
+      })
+
+      editor.add({
+        name: 'awf_status',
+        description: 'Show AWF workflows started by this plugin, their status and log path. Pass a run id for the log tail.',
+        options: { codemode: false },
+        input: {
+          type: 'object',
+          properties: {
+            run: { type: 'string', description: 'Run id or unique prefix.' },
+            lines: { type: 'integer', description: 'Log lines to show for a selected run.' },
+          },
+          additionalProperties: false,
+        },
+        execute: async (input) => ({ content: recentStatus(runs, input) }),
+      })
+
+      if (config.gaps) {
+        editor.add({
+          name: 'awf_gaps',
+          description: 'Show manual workflow-like work that AWF workflows did not catch, as proposals only.',
+          options: { codemode: false },
+          input: {
+            type: 'object',
+            properties: { limit: { type: 'integer', description: 'How many recent records to read.' } },
+            additionalProperties: false,
+          },
+          execute: async (input) => ({ content: gapsReport(config.dataDir, input) }),
+        })
+      }
+    })
+
+    if (tracker) {
+      try {
+        await ctx.tool.hook('execute.after', async (event) => {
+          tracker.observe(event)
+        })
+        await ctx.session.hook('experimental.idle', async (event) => {
+          tracker.consumeIdle(event?.sessionID)
+        })
+      } catch (error) {
+        log('gaps', { status: 'hooks_failed' })
+      }
+    }
+
+    const scheduleRefresh = (() => {
+      let timer
+      return () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          refreshCatalog().catch(() => {})
+        }, 500)
+      }
+    })()
+
+    function watchDir(dir) {
+      if (!dir || !existsSync(dir) || watchers.has(dir)) return
+      try {
+        const watcher = watch(dir, { persistent: false }, scheduleRefresh)
+        watcher.on('error', () => {
+          watcher.close()
+          watchers.delete(dir)
+        })
+        watchers.set(dir, watcher)
+      } catch {
+        // watching is best effort
+      }
+    }
+
+    function watchCatalogDirs() {
+      watchDir(config.packsDir)
+      watchDir(config.workflowsDir)
+      for (const workflow of catalog.workflows) {
+        if (workflow.pack) {
+          watchDir(join(config.packsDir, workflow.pack))
+          watchDir(join(config.packsDir, workflow.pack, 'workflows'))
+        }
+      }
+    }
+    watchCatalogDirs()
+
+    return async () => {
+      for (const watcher of watchers.values()) watcher.close()
+      watchers.clear()
+      await broker?.close()
+    }
+  },
+}
