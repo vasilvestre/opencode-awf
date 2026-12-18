@@ -31,12 +31,13 @@ test('active pack wins on duplicate workflow names', async () => {
   makePack(root, 'one', 'review-pr', 'name: review-pr\nversion: "1.0.0"\ninputs:\n  - name: repo\n    type: string\n    required: true\n')
   makePack(root, 'two', 'review-pr', 'name: review-pr\nversion: "2.0.0"\ninputs: []\n')
   makePack(root, 'two', 'only-two', 'name: only-two\nversion: "1.0.0"\n')
+  makePack(root, 'two', 'review', '# Hidden helper.\nname: _review\nversion: "1.0.0"\n')
   const workflowsDir = join(root, 'workflows')
   mkdirSync(workflowsDir, { recursive: true })
   writeFileSync(join(workflowsDir, 'ask-pr.yaml'), 'name: ask-pr\nversion: "1.0.0"\n')
   const awf = fakeAwf(root, [
     { name: 'one', workflows: ['review-pr'] },
-    { name: 'two', workflows: ['review-pr', 'only-two'] },
+    { name: 'two', workflows: ['review-pr', 'only-two', 'review'] },
     { name: '(global)', workflows: ['ask-pr'] },
   ])
   const catalog = await discoverCatalog({ awfBin: awf, packsDir: packs, workflowsDir, pack: 'two' })
