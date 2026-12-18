@@ -14,7 +14,8 @@ import { createBroker } from './lib/broker.js'
 import { discoverCatalog, findWorkflow, inputSignature } from './lib/catalog.js'
 import { resolveConfig } from './lib/config.js'
 import { createGapTracker, summarizeGaps } from './lib/gaps.js'
-import { createRunManager, resolveExecutable, tailLog } from './lib/run.js'
+import { followRun, formatRun, pickRun } from './lib/follow.js'
+import { createRunManager, resolveExecutable } from './lib/run.js'
 import { buildSkill } from './lib/skills.js'
 
 function runToolDescription(catalog) {
@@ -51,24 +52,11 @@ function recentStatus(runs, input) {
   const list = runs.recentRuns(10)
   if (!list.length) return 'No AWF workflow has been started by this plugin yet.'
   const wanted = typeof input?.run === 'string' ? input.run : ''
-  const match = wanted
-    ? list.find((run) => run.id === wanted || run.id.startsWith(wanted))
-    : null
+  const match = wanted ? pickRun(list, wanted) : null
   if (wanted && !match) return `No run matches "${wanted}".`
   const selected = match ? [match] : list
   return selected
-    .map((run) => {
-      const lines = [
-        `${run.id} ${run.workflow} ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` (exit ${run.exitCode})`}`,
-        `  started ${run.startedAt}${run.endedAt ? `, ended ${run.endedAt}` : ''}`,
-        `  log ${run.logPath}`,
-      ]
-      if (match) {
-        const tail = tailLog(run.logPath, Number.isInteger(input?.lines) ? input.lines : 20)
-        if (tail) lines.push('', tail)
-      }
-      return lines.join('\n')
-    })
+    .map((run) => formatRun(run, match ? (Number.isInteger(input?.lines) ? input.lines : 20) : undefined))
     .join('\n\n')
 }
 
@@ -213,6 +201,27 @@ export default {
           additionalProperties: false,
         },
         execute: async (input) => ({ content: recentStatus(runs, input) }),
+      })
+
+      editor.add({
+        name: 'awf_follow',
+        description:
+          'Show an AWF run status and log tail. With waitMs, wait up to 15 seconds for new log output or a status change. ' +
+          'The wait is capped so a queued agent step can still run after this tool returns.',
+        options: { codemode: false },
+        input: {
+          type: 'object',
+          properties: {
+            run: { type: 'string', description: 'Run id or unique prefix. Defaults to a running workflow, else the latest run.' },
+            lines: { type: 'integer', description: 'Log lines to show, default 20.' },
+            waitMs: { type: 'integer', description: 'Milliseconds to wait for new output or a status change, capped at 15000.' },
+          },
+          additionalProperties: false,
+        },
+        execute: async (input) => {
+          if (!runs) return { content: 'The AWF runner is not available in this session.' }
+          return { content: await followRun({ listRuns: (limit) => runs.recentRuns(limit), ...input }) }
+        },
       })
 
       if (config.gaps) {

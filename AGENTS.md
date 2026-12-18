@@ -18,6 +18,7 @@ work as proposals.
 | `lib/delivery.js` | Pure helpers around queued prompt results |
 | `lib/broker.js` | Loopback HTTP broker that queues prompts in the session and waits |
 | `lib/run.js` | Input preparation, `awf run` spawn, run status and log tail |
+| `lib/follow.js` | Run status formatting and bounded log follow |
 | `lib/shim.js` | Writes the executable `opencode` shim |
 | `shim/opencode.mjs` | Intercepts `opencode run`, passes other subcommands through |
 | `lib/gaps.js` | Command classifier, JSONL gap tracker and summary |

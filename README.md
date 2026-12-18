@@ -86,6 +86,7 @@ The plugin does nothing when `awf` cannot be found.
 | --- | --- |
 | `awf_run` | Start a workflow with `{ workflow, inputs }`. It returns immediately; end your turn so the queued step can run. |
 | `awf_status` | Show recent runs, their status and log path. Pass `run` for the log tail. |
+| `awf_follow` | Show one run status and log tail. Set `waitMs` to wait up to 15 seconds for new output or a status change. |
 | `awf_gaps` | Show uncovered signatures (with a suggested workflow name) and missed existing workflows. |
 
 ## Limits to know
@@ -103,6 +104,8 @@ The plugin does nothing when `awf` cannot be found.
 - **The run is in the plugin process.** Restarting the OpenCode service stops
   the broker and any workflow waiting for a step. Check `awf_status` after a
   restart.
+- **`awf_follow` waits at most 15 seconds.** A longer wait in the same turn
+  would block the queued agent step that the session must answer.
 - **Gap detection is heuristic.** It classifies shell commands, not intent, and
   writes proposals only.
 

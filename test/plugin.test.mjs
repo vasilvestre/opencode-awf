@@ -145,6 +145,7 @@ exit 1
   assert.equal(h.skills[0].id, 'awf-demo')
   assert.ok(h.tools.has('awf_run'))
   assert.ok(h.tools.has('awf_status'))
+  assert.ok(h.tools.has('awf_follow'))
   assert.ok(h.tools.has('awf_gaps'))
   assert.ok(h.toolHooks.has('execute.after'))
   assert.ok(h.sessionHooks.has('experimental.idle'))
