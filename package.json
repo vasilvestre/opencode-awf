@@ -1,6 +1,6 @@
 {
   "name": "@vasilvestre/opencode-awf",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Runs installed AWF workflows in a dedicated AWF worker subagent, turns them into auto-maintained skills, and records work no workflow caught.",
   "license": "MIT",
   "author": {
