@@ -57,6 +57,7 @@ test('builds one auto-invoke skill per workflow', () => {
   assert.match(skill.description, /Runs the AWF review-pr workflow/)
   assert.match(skill.description, /Use when/)
   assert.match(skill.description, /Do not use/)
+  assert.match(skill.description, /En français :/)
   assert.equal(skill.description.includes('\n'), false)
   assert.match(skill.content, /`awf_run`/)
   assert.match(skill.content, /"workflow": "review-pr"/)
