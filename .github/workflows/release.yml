@@ -44,6 +44,10 @@ jobs:
         if: steps.local.outputs.version == steps.published.outputs.version
         run: echo "Version ${{ steps.local.outputs.version }} is already on npm, nothing to do."
 
+      - name: Install
+        if: steps.local.outputs.version != steps.published.outputs.version
+        run: npm install --no-audit --no-fund
+
       - name: Test
         if: steps.local.outputs.version != steps.published.outputs.version
         run: npm test
