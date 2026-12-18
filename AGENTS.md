@@ -4,13 +4,14 @@
 
 One OpenCode plugin, `@vasilvestre/opencode-awf`. It turns installed AWF
 workflows into skills, runs a workflow from the current session in a dedicated
-`awf-worker` subagent, and records uncaught workflow-like work as proposals.
+`awf-worker` subagent, tells agents when to prefer AWF, and records uncaught
+workflow-like work as proposals.
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `index.js` | Plugin setup: `awf-worker` agent, skills, tools, broker, gaps hooks, watchers |
+| `index.js` | Plugin setup: `awf-worker` agent, skills, tools, routing hook, broker, gaps hooks, watchers |
 | `lib/workflow-yaml.js` | Minimal workflow YAML reader for name, comments, inputs |
 | `lib/catalog.js` | Runs `awf workflow list`, resolves active pack and paths |
 | `lib/skills.js` | Builds one auto-invoke skill per workflow |
@@ -32,6 +33,10 @@ workflows into skills, runs a workflow from the current session in a dedicated
   the parent session receives one background-result when the run ends. Only
   the `opencode` provider is bridged; other providers fail clearly instead of
   opening another session.
+- **The routing rule is conditional.** A `session.context` hook adds the AWF
+  rule to a session's system prompt only while workflows are installed and the
+  session agent's tool map includes `awf_run`. Never put it in static agent
+  prompts; the worker never receives it.
 - **The broker binds loopback only and requires a per-run token.** A request
   without a live token gets 403. Never accept a token from the model or args.
 - **No gap record stores prompt text, command lines or secret values.** Records

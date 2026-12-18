@@ -60,6 +60,19 @@ function recentStatus(runs, input) {
     .join('\n\n')
 }
 
+function routingInstruction(workflows) {
+  if (!workflows.length) return ''
+  const list = workflows.map(inputSignature).join(', ')
+  return (
+    'Before any GitHub issue, pull request or CI work (including gh and git commands), ' +
+    'check the available awf-* skills and prefer awf_run with the matching workflow, unless the user explicitly asks not to use AWF. ' +
+    'Common matches: awf-fix-issue for fixing an issue or implementing a ticket, awf-review-pr for reviewing a PR, ' +
+    'awf-fix-ci for failing checks, awf-reply-pr for replying to review comments. ' +
+    'AWF runs its agent steps in a dedicated worker subagent. ' +
+    `Installed workflows: ${list}.`
+  )
+}
+
 function gapsReport(dataDir, input) {
   const limit = Number.isInteger(input?.limit) && input.limit > 0 ? Math.min(input.limit, 500) : 100
   const summary = summarizeGaps(dataDir, limit)
@@ -262,6 +275,15 @@ export default {
         })
       }
     })
+
+    if (ctx.session?.hook) {
+      await ctx.session.hook('context', (event) => {
+        if (!Array.isArray(event?.system) || event.agent === WORKER_AGENT) return
+        if (!event.tools || !Object.hasOwn(event.tools, 'awf_run')) return
+        const text = routingInstruction(catalog.workflows)
+        if (text) event.system.push({ type: 'text', text })
+      })
+    }
 
     if (tracker) {
       try {

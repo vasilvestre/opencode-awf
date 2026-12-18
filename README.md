@@ -22,7 +22,13 @@ It also records workflow-like work that no workflow caught, as proposals only.
    queue the prompt into the worker session. The worker model answers there;
    AWF reads the answer and continues. When the run ends, the plugin sends a
    `<background-result kind="subagent">` message to the parent session.
-3. **Uncaught work is recorded.** Tool calls are classified (`gh pr view`,
+3. **Agents are told when to use AWF.** While workflows are installed, the
+   plugin adds a rule to the system prompt of every agent whose tools include
+   `awf_run`: check the `awf-*` skills and prefer `awf_run` before manual
+   `gh`/`git` work on a GitHub issue, pull request or CI check. The rule
+   refreshes with the workflow catalog. Agents without `awf_run` and the
+   worker itself do not receive it.
+4. **Uncaught work is recorded.** Tool calls are classified (`gh pr view`,
    `gh pr create`, `git rebase`, and a few others). On idle, a session that did
    workflow-like work without `awf_run` gets a JSONL record in
    `~/.local/share/opencode/awf/gaps.jsonl`. `awf_gaps` summarises the records.

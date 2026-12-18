@@ -182,6 +182,18 @@ exit 1
   assert.ok(h.tools.has('awf_gaps'))
   assert.ok(h.toolHooks.has('execute.after'))
   assert.ok(h.sessionHooks.has('experimental.idle'))
+  assert.ok(h.sessionHooks.has('context'))
+  const system = []
+  await h.sessionHooks.get('context')({ agent: 'orchestrator', system, tools: { awf_run: {} } })
+  assert.equal(system.length, 1)
+  assert.match(system[0].text, /prefer awf_run/)
+  assert.match(system[0].text, /demo\(repo, issue\)/)
+  const workerSystem = []
+  await h.sessionHooks.get('context')({ agent: 'awf-worker', system: workerSystem, tools: { awf_run: {} } })
+  assert.equal(workerSystem.length, 0)
+  const agentSystem = []
+  await h.sessionHooks.get('context')({ agent: 'explore', system: agentSystem, tools: { read: {} } })
+  assert.equal(agentSystem.length, 0)
 
   const result = await h.tools.get('awf_run').execute(
     { workflow: 'demo', inputs: { repo: 'o/r', issue: '1' } },
