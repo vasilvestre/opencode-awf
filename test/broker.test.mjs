@@ -43,6 +43,33 @@ test('broker queues a prompt and waits for the assistant text', async () => {
   await broker.close()
 })
 
+test('broker asks the run for a fresh step session when configured', async () => {
+  const prompts = []
+  const messages = [
+    { id: 'user', type: 'user', content: [{ type: 'text', text: 'x' }] },
+    { id: 'msg_1', type: 'user', content: [{ type: 'text', text: 'step prompt' }] },
+    { id: 'msg_2', type: 'assistant', content: [{ type: 'text', text: 'step answer' }], finish: 'stop', time: { completed: 2 } },
+  ]
+  const broker = createBroker({ ctx: fakeCtx(prompts, [{ data: messages }]), stepTimeoutMs: 5000 })
+  const url = await broker.listen()
+  let calls = 0
+  broker.register('tok', {
+    sessionID: 'ses_initial',
+    runID: 'r1',
+    workflow: 'review-pr',
+    sessionForStep: async () => `ses_step_${++calls}`,
+  })
+  const response = await fetch(`${url}/step`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'tok', text: 'step prompt' }),
+  })
+  assert.deepEqual(await response.json(), { ok: true, text: 'step answer' })
+  assert.equal(calls, 1)
+  assert.equal(prompts[0].sessionID, 'ses_step_1')
+  await broker.close()
+})
+
 test('broker rejects an unknown token', async () => {
   const broker = createBroker({ ctx: fakeCtx([], [[]]), stepTimeoutMs: 1000 })
   const url = await broker.listen()

@@ -59,7 +59,7 @@ test('a workflow run spawns awf with the shim environment and records status', a
   const awf = join(dir, 'awf')
   writeFileSync(
     awf,
-    '#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\nprintf "%s\\n" "$PATH" >> "$CAPTURE"\nprintf "%s\\n" "$OPENCODE_AWF_TOKEN" >> "$CAPTURE"\n',
+    '#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\nprintf "%s\\n" "$PATH" >> "$CAPTURE"\nprintf "%s\\n" "$OPENCODE_AWF_TOKEN" >> "$CAPTURE"\nprintf "purge=%s\\n" "$AWF_MCP_PROXY_NO_PURGE" >> "$CAPTURE"\n',
   )
   chmodSync(awf, 0o755)
   const capture = join(dir, 'capture.txt')
@@ -91,6 +91,7 @@ test('a workflow run spawns awf with the shim environment and records status', a
   assert.match(args, /--input\nself_review=on/)
   assert.match(args, /shim/)
   assert.match(args, new RegExp(tokens[0]))
+  assert.match(args, /purge=1/)
 })
 
 test('a workflow run launches an AWF worker session and notifies the parent', async () => {
@@ -163,4 +164,109 @@ test('a workflow run launches an AWF worker session and notifies the parent', as
   } finally {
     delete process.env.AWF_WORKER_CAPTURE
   }
+})
+
+
+test('waitForRun resolves on completion, times out while running and stays quiet when asked', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'awf-wait-'))
+  const awf = join(dir, 'awf')
+  writeFileSync(awf, '#!/bin/sh\nsleep 0.2\nexit 0\n')
+  chmodSync(awf, 0o755)
+  const synthetics = []
+  const ctx = {
+    session: {
+      get: async ({ sessionID }) => ({ id: sessionID, model: { providerID: 'p', id: 'm' } }),
+      create: async () => ({ id: 'ses_worker' }),
+      synthetic: async (input) => {
+        synthetics.push(input)
+        return { id: 'syn_1' }
+      },
+    },
+  }
+  const config = {
+    awfBin: awf,
+    dataDir: join(dir, 'data'),
+    shimDir: join(dir, 'shim'),
+    stateDir: join(dir, 'state'),
+    opencodeBin: '/bin/true',
+  }
+  const broker = { url: 'http://127.0.0.1:9', register: () => {}, unregister: () => {} }
+  const manager = createRunManager({ ctx, config, broker })
+  const simple = { name: 'demo', path: join(dir, 'demo.yaml'), inputs: [] }
+
+  const quiet = await manager.start({ workflow: simple, inputs: {}, sessionID: 's1', quiet: true })
+  const done = await manager.waitForRun(quiet.runId, { timeoutMs: 5000 })
+  assert.equal(done.timedOut, false)
+  assert.equal(done.run.status, 'completed')
+  assert.match(done.text, /AWF workflow demo \(run .*\) completed\./)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(synthetics.length, 0)
+
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const slow = await manager.start({ workflow: simple, inputs: {}, sessionID: 's2' })
+  const timed = await manager.waitForRun(slow.runId, { timeoutMs: 30 })
+  assert.equal(timed.timedOut, true)
+  assert.equal(timed.run.status, 'running')
+  const found = await manager.waitForRun(slow.runId, { timeoutMs: 5000 })
+  assert.equal(found.run.status, 'completed')
+  const already = await manager.waitForRun(slow.runId, { timeoutMs: 5000 })
+  assert.equal(already.run.status, 'completed')
+})
+
+test('workerSession step opens a new worker session for each later agent step', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'awf-step-'))
+  const awf = join(dir, 'awf')
+  writeFileSync(awf, '#!/bin/sh\nsleep 0.2\nexit 0\n')
+  chmodSync(awf, 0o755)
+  const created = []
+  const synthetics = []
+  const ctx = {
+    session: {
+      get: async ({ sessionID }) => ({ id: sessionID, model: { providerID: 'p', id: 'm' } }),
+      create: async (input) => {
+        created.push(input)
+        return { id: `ses_step_${created.length}` }
+      },
+      synthetic: async (input) => {
+        synthetics.push(input)
+        return { id: 'syn_1' }
+      },
+    },
+  }
+  const config = {
+    awfBin: awf,
+    dataDir: join(dir, 'data'),
+    shimDir: join(dir, 'shim'),
+    stateDir: join(dir, 'state'),
+    opencodeBin: '/bin/true',
+    workerSession: 'step',
+    workerDeny: [],
+  }
+  let meta
+  const broker = {
+    url: 'http://127.0.0.1:9',
+    register: (_token, value) => {
+      meta = value
+    },
+    unregister: () => {},
+  }
+  const manager = createRunManager({ ctx, config, broker })
+  const simple = { name: 'two-steps', path: join(dir, 'two-steps.yaml'), inputs: [] }
+  const started = await manager.start({ workflow: simple, inputs: {}, sessionID: 's1' })
+  assert.equal(started.workerSessionID, 'ses_step_1')
+  assert.equal(await meta.sessionForStep(), 'ses_step_1')
+  assert.equal(await meta.sessionForStep(), 'ses_step_2')
+  assert.equal(await meta.sessionForStep(), 'ses_step_3')
+  const run = manager.recentRuns(1)[0]
+  assert.deepEqual(run.workerSessionIDs, ['ses_step_1', 'ses_step_2', 'ses_step_3'])
+  const deadline = Date.now() + 5000
+  while (manager.recentRuns(1)[0]?.status === 'running' && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  while (!synthetics.length && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.equal(synthetics.length, 1)
+  assert.match(synthetics[0].text, /worker ses_step_1, ses_step_2, ses_step_3/)
+  assert.deepEqual(synthetics[0].metadata.workerSessionIDs, ['ses_step_1', 'ses_step_2', 'ses_step_3'])
 })

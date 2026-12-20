@@ -55,12 +55,12 @@ test('builds one auto-invoke skill per workflow', () => {
   assert.equal(skill.autoinvoke, true)
   assert.equal(skill.path, '/tmp/review-pr.yaml')
   assert.match(skill.description, /Runs the AWF review-pr workflow/)
-  assert.match(skill.description, /Use when/)
-  assert.match(skill.description, /Do not use/)
   assert.match(skill.description, /En français :/)
+  assert.ok(skill.description.length <= 260)
   assert.equal(skill.description.includes('\n'), false)
   assert.match(skill.content, /`awf_run`/)
   assert.match(skill.content, /"workflow": "review-pr"/)
+  assert.match(skill.content, /wait.*true/)
 })
 
 test('skill body hides internal inputs, auto-fills sha and suggests dry_run', () => {

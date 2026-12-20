@@ -15,7 +15,7 @@ import { discoverCatalog, findWorkflow, inputSignature } from './lib/catalog.js'
 import { resolveConfig } from './lib/config.js'
 import { createGapTracker, summarizeGaps } from './lib/gaps.js'
 import { followRun, formatRun, pickRun } from './lib/follow.js'
-import { createRunManager, resolveExecutable, WORKER_AGENT } from './lib/run.js'
+import { createRunManager, resolveExecutable, tailLog, WORKER_AGENT } from './lib/run.js'
 import { buildSkill } from './lib/skills.js'
 
 function runToolDescription(catalog) {
@@ -26,8 +26,21 @@ function runToolDescription(catalog) {
     'Run an installed AWF workflow in a dedicated AWF worker subagent instead of doing its steps by hand. ' +
     `Available: ${list}. ` +
     'The workflow shell steps run in the background and each agent step runs in the worker session. ' +
-    'When the run ends, a background-result is sent back to this session.'
+    'When the run ends, a background-result is sent back to this session. ' +
+    'Pass wait: true to block this call until the run ends and return its final result instead.'
   )
+}
+
+function waitLimit(value, configMax) {
+  const max = Number.isFinite(configMax) && configMax > 0 ? Math.round(configMax) : 0
+  const ms = Number(value)
+  const wanted = Number.isFinite(ms) && ms > 0 ? Math.round(ms) : max
+  return max > 0 ? Math.min(wanted, max) : wanted
+}
+
+function runProgressText(run) {
+  const tail = tailLog(run.logPath, 1).split(/\r?\n/).at(-1)?.trim().slice(-160) ?? ''
+  return `AWF ${run.workflow} ${run.status} (run ${run.id})${tail ? `: ${tail}` : ''}`
 }
 
 function runInputSchema(catalog) {
@@ -40,6 +53,14 @@ function runInputSchema(catalog) {
         type: 'object',
         additionalProperties: { type: 'string' },
         description: 'Workflow inputs as strings, for example { "repo": "owner/name", "pr": "123" }.',
+      },
+      wait: {
+        type: 'boolean',
+        description: 'Wait until the workflow ends and return its final result in this call instead of returning while running.',
+      },
+      waitMs: {
+        type: 'integer',
+        description: 'Maximum milliseconds wait:true may block. Defaults to the plugin waitTimeoutMs option.',
       },
     },
     required: ['workflow'],
@@ -122,7 +143,23 @@ export default {
             'You are the dedicated AWF workflow worker. Each user message is one agent step from an AWF workflow. ' +
             'Do the step with your tools and reply with the result the workflow needs. ' +
             'Never call awf_run, and never ask the user questions.'
-          agent.permissions.push({ action: 'awf_run', resource: '*', effect: 'deny' })
+          // A worker step uses tools, not the workflow plugin, nested
+          // subagents, questions, heavy plugin schemas or skill catalogs.
+          // Denying them removes the tools and skill metadata from every
+          // worker request.
+          const denied = new Set([
+            'awf_run',
+            'awf_status',
+            'awf_follow',
+            'awf_gaps',
+            'subagent',
+            'question',
+            ...(config.workerSkills ? [] : ['skill']),
+            ...config.workerDeny,
+          ])
+          for (const action of denied) {
+            agent.permissions.push({ action, resource: '*', effect: 'deny' })
+          }
         })
       })
     }
@@ -208,19 +245,72 @@ export default {
             throw new Error(`unknown workflow "${input?.workflow ?? ''}"${available ? `; available: ${available}` : ''}`)
           }
           if (!runs) throw new Error('the in-session AWF runner is not available')
-          const started = await runs.start({ workflow, inputs: input?.inputs ?? {}, sessionID: context.sessionID })
+          const wait = input?.wait === true
+          const started = await runs.start({
+            workflow,
+            inputs: input?.inputs ?? {},
+            sessionID: context.sessionID,
+            quiet: wait,
+          })
           const where = started.workerSessionID
             ? ` in AWF worker ${started.workerSessionID}`
             : ' in this session'
+          const metadata = {
+            runId: started.runId,
+            workflow: started.workflow,
+            ...(started.workerSessionID ? { workerSessionID: started.workerSessionID } : {}),
+          }
+          if (wait) {
+            const timeoutMs = waitLimit(input?.waitMs, config.waitTimeoutMs)
+            const progress = typeof context?.progress === 'function' ? context.progress : null
+            let lastProgress = ''
+            let progressTimer
+            const publishProgress = async (force = false) => {
+              if (!progress) return
+              const current = runs.recentRuns(10).find((run) => run.id === started.runId)
+              if (!current) return
+              const status = runProgressText(current)
+              if (!force && status === lastProgress) return
+              lastProgress = status
+              try {
+                await progress({ status })
+              } catch {
+                // A progress update must never break the run.
+              }
+            }
+            if (progress) {
+              await publishProgress(true)
+              progressTimer = setInterval(() => {
+                publishProgress().catch(() => {})
+              }, config.progressIntervalMs)
+              progressTimer.unref?.()
+            }
+            let waited
+            try {
+              waited = await runs.waitForRun(started.runId, { timeoutMs, signal: context?.signal })
+            } finally {
+              if (progressTimer) clearInterval(progressTimer)
+              await publishProgress(true)
+            }
+            if (waited.timedOut) {
+              const seconds = Math.round(timeoutMs / 1000)
+              return {
+                content:
+                  `${formatRun(waited.run, 20)}\n\n` +
+                  `Still running after ${seconds}s. Call awf_follow with run id ${started.runId} to keep waiting. Do not edit files while it runs.`,
+                metadata: { ...metadata, status: waited.run.status },
+              }
+            }
+            return {
+              content: `${waited.text}\n\nStarted${where}. The workflow ended while you waited; do not call awf_follow.`,
+              metadata: { ...metadata, status: waited.run.status },
+            }
+          }
           return {
             content:
               `Started ${started.workflow} (run ${started.runId})${where}. Its agent steps run in the worker. ` +
               'End your turn; you will receive a background-result when the run ends. Use awf_status to inspect the run.',
-            metadata: {
-              runId: started.runId,
-              workflow: started.workflow,
-              ...(started.workerSessionID ? { workerSessionID: started.workerSessionID } : {}),
-            },
+            metadata,
           }
         },
       })
