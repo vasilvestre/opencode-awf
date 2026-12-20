@@ -175,7 +175,9 @@ exit 1
   const worker = h.agents.get('awf-worker')
   assert.equal(worker.mode, 'subagent')
   assert.equal(worker.hidden, true)
-  assert.ok(worker.permissions.some((rule) => rule.action === 'awf_run' && rule.effect === 'deny'))
+  for (const action of ['awf_run', 'awf_status', 'awf_follow', 'awf_gaps', 'subagent', 'question', 'skill', 'hashline_edit', 'lsp_diagnostics']) {
+    assert.ok(worker.permissions.some((rule) => rule.action === action && rule.effect === 'deny'), `${action} must be denied`)
+  }
   assert.ok(h.tools.has('awf_run'))
   assert.ok(h.tools.has('awf_status'))
   assert.ok(h.tools.has('awf_follow'))
@@ -236,5 +238,19 @@ exit 1
   const statusText = await h.tools.get('awf_status').execute({ run: runId })
   assert.match(statusText.content, /completed/)
   assert.match(statusText.content, /worker ses_worker/)
+
+  const progress = []
+  const waited = await h.tools.get('awf_run').execute(
+    { workflow: 'demo', inputs: { repo: 'o/r', issue: '2' }, wait: true },
+    { sessionID: 'ses_1', progress: async (update) => progress.push(update) },
+  )
+  assert.match(waited.content, /completed/)
+  assert.match(waited.content, /do not call awf_follow/)
+  assert.equal(waited.metadata.status, 'completed')
+  assert.equal(waited.metadata.workerSessionID, 'ses_worker')
+  assert.ok(progress.length >= 1)
+  assert.match(progress[0].status, /AWF demo/)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(h.synthetics.length, 1)
   await cleanup()
 })

@@ -16,7 +16,11 @@ It also records workflow-like work that no workflow caught, as proposals only.
    `awf_run` example. The skills refresh when the workflow packs change.
 2. **`awf_run` starts a workflow in a dedicated worker subagent.** The plugin
    registers a hidden `awf-worker` subagent and opens one worker session per
-   run, using the same model as the parent session when it has one. It runs
+   run, using the same model as the parent session when it has one. All agent
+   steps share that worker conversation by default. Set
+   `workerSession: "step"` to open a fresh worker session for each later agent
+   step; measure it first, because a fresh review session can save context and
+   re-read files in extra requests. It runs
    `awf run <workflow file>` in the background. AWF shell steps run normally.
    Each agent step calls the `opencode` shim, which asks a loopback broker to
    queue the prompt into the worker session. The worker model answers there;
@@ -25,7 +29,12 @@ It also records workflow-like work that no workflow caught, as proposals only.
    notice carries the run status, loop passes, the last result line, any posted
    URL, log commands and both session ids. It reads the result from AWF's
    state file under `$XDG_DATA_HOME/awf/states` and drops the state text when
-   that file is missing.
+   that file is missing. Pass `wait: true` to `awf_run` when the caller cannot
+   receive a background result, such as a headless `opencode run`: the tool
+   call blocks until the run ends and returns the same result in the tool
+   response. No duplicate `<background-result>` notice is sent for that run.
+   The worker session is minimal: it denies AWF tools, nested subagents,
+   questions and, unless `workerSkills` is true, skill loading.
 3. **Agents are told when to use AWF.** While workflows are installed, the
    plugin adds a rule to the system prompt of every agent whose tools include
    `awf_run`: check the `awf-*` skills and prefer `awf_run` before manual
@@ -92,13 +101,18 @@ The plugin does nothing when `awf` cannot be found.
 | `skills` | `true` | Generate and refresh workflow skills. |
 | `gaps` | `true` | Record uncaught workflow-like work. |
 | `stepTimeoutMs` | `1800000` | How long the broker waits for one queued step. |
+| `waitTimeoutMs` | `1800000` | Maximum time `awf_run` with `wait: true` blocks before returning the running status. |
+| `progressIntervalMs` | `5000` | Minimum interval for `progress` status updates while `awf_run` waits. Set `0` to disable them. |
+| `workerSession` | `run` | `run` shares one session across all agent steps; `step` opens a fresh worker session for each later step. On the long suite `step` cut worker input 3.6 percent but raised total input 4.3 percent because review re-read the files in more requests. |
+| `workerSkills` | `false` | Allow skill loading in the `awf-worker` session. The default keeps skill metadata out of every worker request. |
+| `workerDeny` | `hashline_edit`, `lsp_diagnostics`, `php_diagnostics`, `php_definition`, `php_references`, `php_hover`, `todowrite` | Extra tool actions denied in the worker. Set `false` or `[]` to keep them. |
 | `log` | off | Opt in to plugin metrics. |
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `awf_run` | Start a workflow with `{ workflow, inputs }` in a dedicated `awf-worker` subagent session. It returns immediately; a background-result arrives when the run ends. |
+| `awf_run` | Start a workflow with `{ workflow, inputs }` in a dedicated `awf-worker` subagent session. It returns immediately and a background-result arrives when the run ends. Add `wait: true` (and optional `waitMs`) to block the call, send `progress` status updates and get the final result in the tool response instead. |
 | `awf_status` | Show recent runs, their status, worker session and log path. Pass `run` for the log tail. |
 | `awf_follow` | Show one run status and log tail. Set `waitMs` to wait up to 15 seconds for new output or a status change. |
 | `awf_gaps` | Show uncovered signatures (with a suggested workflow name) and missed existing workflows. |
@@ -110,17 +124,26 @@ The plugin does nothing when `awf` cannot be found.
   config, and a workflow that reads an untrusted pull request or issue puts
   that text in front of the model. Keep permissions tight and use
   `provider=opencode` only.
-- **One model, one worker conversation.** AWF's model inputs are ignored for
-  agent steps because the worker session's model answers. Reviewer and fixer
-  steps share that worker session and model.
+- **One model, one worker conversation by default.** AWF's model inputs are
+  ignored for agent steps because the worker session's model answers. The
+  fixer and reviewer share that session and model. With `workerSession: "step"`,
+  each later step gets a fresh worker session and conversation; measure it
+  first, because the fresh review re-reads the files and can cost more total.
 - **Only `provider=opencode` is bridged.** A workflow with `provider=claude` is
   rejected before it starts. The shim passes other `opencode` subcommands to the
   real CLI.
 - **The run is in the plugin process.** Restarting the OpenCode service stops
   the broker and any workflow waiting for a step. Check `awf_status` after a
   restart.
-- **`awf_follow` waits at most 15 seconds.** A longer wait in the same turn
-  would block the queued agent step that the session must answer.
+- **`awf_follow` waits at most 15 seconds.** Use `awf_run` with `wait: true`
+  when the caller must stay in the turn until the run ends. `wait` blocks up
+  to `waitTimeoutMs` (30 minutes by default) and returns the current status
+  when that limit expires; call `awf_follow` to keep waiting.
+- **AWF's MCP proxy and purge are off.** The plugin starts `awf` with
+  `AWF_MCP_PROXY_NO_PURGE=1` unless you set that variable yourself. Agent
+  steps go through the in-session broker, and letting AWF call
+  `opencode mcp list` boots a second OpenCode location in the state directory,
+  which reloads plugins and interrupts a blocked `awf_run` tool call.
 - **Gap detection is heuristic.** It classifies shell commands, not intent, and
   writes proposals only.
 - **Each run opens a worker session.** The `awf-worker` subagent is hidden

@@ -17,7 +17,7 @@ workflow-like work as proposals.
 | `lib/skills.js` | Builds one auto-invoke skill per workflow |
 | `lib/delivery.js` | Pure helpers around queued prompt results |
 | `lib/broker.js` | Loopback HTTP broker that queues prompts in the session and waits |
-| `lib/run.js` | Input preparation, `awf-worker` session launch, `awf run` spawn, parent notice |
+| `lib/run.js` | Input preparation, `awf-worker` session launch, `awf run` spawn, parent notice, completion wait |
 | `lib/result.js` | Reads AWF state and formats the parent completion notice |
 | `lib/follow.js` | Run status formatting and bounded log follow |
 | `lib/shim.js` | Writes the executable `opencode` shim |
@@ -38,6 +38,25 @@ workflow-like work as proposals.
   rule to a session's system prompt only while workflows are installed and the
   session agent's tool map includes `awf_run`. Never put it in static agent
   prompts; the worker never receives it.
+- **The worker session is minimal.** The `awf-worker` agent denies the AWF
+  tools, nested subagents, questions, skill loading and the default
+  `workerDeny` tool schemas. Keep worker steps self-contained and file-based;
+  `workerSkills: true` restores skills. `workerSession: "run"` is the default
+  and shares one conversation; `step` opens a fresh session per later step.
+  The long suite measured `step` slightly cheaper for the worker but more
+  expensive overall, so keep `run` unless a workflow has a large history.
+- **`awf_run` can block for a headless caller.** With `wait: true` the call
+  returns the final result, emits `progress` status updates and suppresses the
+  `<background-result>` notice. Without `wait`, keep the background-result
+  path. Bind the wait to the tool abort signal and `waitTimeoutMs`.
+- **One broker token can open step sessions.** With `workerSession: "step"`,
+  the first step uses the initial worker session and each later `/step` asks
+  `sessionForStep` for a fresh `awf-worker` session. Track every session id,
+  hold and release them together, and list them in the run record and notice.
+- **Do not let AWF purge MCP registrations.** Spawn `awf` with
+  `AWF_MCP_PROXY_NO_PURGE=1` by default. `opencode mcp list` boots a second
+  location in the state directory, reloads the plugin and interrupts a waiting
+  `awf_run` call.
 - **The broker binds loopback only and requires a per-run token.** A request
   without a live token gets 403. Never accept a token from the model or args.
 - **No gap record stores prompt text, command lines or secret values.** Records
