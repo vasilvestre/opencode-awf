@@ -50,6 +50,22 @@ test('active pack wins on duplicate workflow names', async () => {
   assert.equal(inputSignature(findWorkflow(catalog, 'review-pr')), 'review-pr')
 })
 
+test('falls back to mounted packs when awf workflow list is unavailable', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'awf-catalog-fallback-'))
+  const packs = join(root, 'packs')
+  makePack(root, 'bench', 'bench-task', 'name: bench-task\nversion: "1.0.0"\ninputs: []\n')
+  const workflowsDir = join(root, 'workflows')
+  mkdirSync(workflowsDir, { recursive: true })
+  writeFileSync(join(workflowsDir, 'ask-pr.yaml'), 'name: ask-pr\nversion: "1.0.0"\n')
+  const awf = join(root, 'awf')
+  writeFileSync(awf, '#!/bin/sh\nprintf null\n')
+  chmodSync(awf, 0o755)
+  const catalog = await discoverCatalog({ awfBin: awf, packsDir: packs, workflowsDir, pack: '' })
+  assert.equal(catalog.available, true)
+  assert.equal(catalog.activePack, 'bench')
+  assert.deepEqual(catalog.workflows.map((workflow) => workflow.name), ['bench-task', 'ask-pr'])
+})
+
 test('reports an unavailable awf binary without throwing', async () => {
   const catalog = await discoverCatalog({ awfBin: join(tmpdir(), 'missing-awf'), packsDir: '/x', workflowsDir: '/y', pack: '' })
   assert.equal(catalog.available, false)
