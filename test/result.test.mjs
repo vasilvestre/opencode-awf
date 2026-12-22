@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { formatRunResult, readRunDetails, summarizeState, workflowIdFromText } from '../lib/result.js'
+import { failedAgentSteps, formatRunResult, readRunDetails, summarizeState, workflowIdFromText } from '../lib/result.js'
 
 test('reads the workflow execution id from an AWF run log', () => {
   assert.equal(workflowIdFromText('Workflow started: abc123\nWorkflow ID: 5c67dc51-9958-49f2-b741-57caa1f6126c\n'), '5c67dc51-9958-49f2-b741-57caa1f6126c')
@@ -74,4 +74,16 @@ test('formats a completed worker result with loop count, URL, logs and sessions'
 test('formats a failed worker result', () => {
   const text = formatRunResult({ workflow: 'fix-issue', runId: 'run-2', status: 'failed', failure: 'exit 1' })
   assert.match(text, /AWF workflow fix-issue \(run run-2\) failed: exit 1\./)
+})
+
+test('a completed workflow names the agent steps that failed', () => {
+  const state = { States: { work: { Status: 'failed' }, tests: { Status: 'failed' }, review: { Status: 'completed' } } }
+  const failedSteps = failedAgentSteps(state, ['work', 'review', 'never_ran'])
+  assert.deepEqual(failedSteps, ['work'], 'a failed shell step is ordinary routing')
+  const text = formatRunResult({ workflow: 'bench-task', runId: 'r', status: 'completed', failedSteps })
+  assert.match(text, /ended, but agent step failed: work\./)
+  assert.doesNotMatch(text, /completed/)
+  const failed = formatRunResult({ workflow: 'bench-task', runId: 'r', status: 'failed', failure: 'exit 3', failedSteps })
+  assert.match(failed, /failed: exit 3\.\nFailed agent steps: work\./)
+  assert.deepEqual(failedAgentSteps(undefined, ['work']), [])
 })

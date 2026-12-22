@@ -104,3 +104,32 @@ test('falls back to the workflow summary for unknown names', () => {
   assert.match(workflowDescription(workflow), /custom_thing workflow: Does a custom thing/)
   assert.match(buildSkill(workflow).content, /- none/)
 })
+
+test('lists the agent steps of a workflow and ignores other type fields', () => {
+  const parsed = parseWorkflowYaml(`name: demo
+inputs:
+  - name: repo
+    type: string
+states:
+  initial: prepare
+  prepare:
+    type: step
+    command: |
+      type: agent
+      echo hi
+    on_success: work
+  # the model works here
+  work:
+    options:
+      type: agent
+    type: agent
+    prompt: go
+
+  review:
+    type: "agent"
+  done:
+    type: terminal
+`)
+  assert.deepEqual(parsed.agentSteps, ['work', 'review'])
+  assert.equal(parsed.inputs.length, 1)
+})
