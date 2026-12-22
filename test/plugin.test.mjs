@@ -79,7 +79,7 @@ function harness() {
         sessions.push(input)
         return { id: 'ses_worker', ...input }
       },
-      get: async () => ({ id: 'ses_1', model: { providerID: 'test', id: 'model' } }),
+      get: async ({ sessionID }) => ({ id: sessionID, ...(sessionID === 'ses_child' ? { parentID: 'ses_1' } : {}), model: { providerID: 'test', id: 'model' } }),
       prompt: async (input) => {
         prompts.push(input)
         return { id: 'msg_1', sessionID: input.sessionID }
@@ -193,6 +193,12 @@ exit 1
   const workerSystem = []
   await h.sessionHooks.get('context')({ agent: 'awf-worker', system: workerSystem, tools: { awf_run: {} } })
   assert.equal(workerSystem.length, 0)
+  const childSystem = []
+  await h.sessionHooks.get('context')({ sessionID: 'ses_child', agent: 'executor', system: childSystem, tools: { awf_run: {} } })
+  assert.equal(childSystem.length, 0, 'a subagent session must not be told to route to AWF')
+  const rootSystem = []
+  await h.sessionHooks.get('context')({ sessionID: 'ses_1', agent: 'executor', system: rootSystem, tools: { awf_run: {} } })
+  assert.equal(rootSystem.length, 1)
   const agentSystem = []
   await h.sessionHooks.get('context')({ agent: 'explore', system: agentSystem, tools: { read: {} } })
   assert.equal(agentSystem.length, 0)
@@ -253,4 +259,38 @@ exit 1
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(h.synthetics.length, 1)
   await cleanup()
+})
+
+test('awf_run reports a failed agent step when the workflow still exits 0', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'awf-plugin-failed-'))
+  const workflowsDir = join(root, 'workflows')
+  mkdirSync(workflowsDir, { recursive: true })
+  writeFileSync(join(workflowsDir, 'demo.yaml'), 'name: demo\nstates:\n  initial: work\n  work:\n    type: agent\n  done:\n    type: terminal\n')
+  const states = join(root, 'xdg', 'awf', 'states')
+  mkdirSync(states, { recursive: true })
+  writeFileSync(join(states, 'wf-1.json'), JSON.stringify({ States: { work: { Status: 'failed' }, done: { Status: 'completed' } } }))
+  const fakeAwf = join(root, 'awf')
+  writeFileSync(fakeAwf, '#!/bin/sh\n[ "$1" = run ] && { echo "Workflow ID: wf-1"; exit 0; }\nexit 1\n')
+  chmodSync(fakeAwf, 0o755)
+  const previous = process.env.XDG_DATA_HOME
+  process.env.XDG_DATA_HOME = join(root, 'xdg')
+  const h = harness()
+  h.ctx.options = { awfBin: fakeAwf, packsDir: join(root, 'none'), workflowsDir, dataDir: join(root, 'data'), opencodeBin: '/bin/true', log: false }
+  const cleanup = await plugin.setup(h.ctx)
+  try {
+    const waited = await h.tools.get('awf_run').execute({ workflow: 'demo', wait: true }, { sessionID: 'ses_1' })
+    assert.match(waited.content, /agent step failed: work/)
+    assert.deepEqual(waited.metadata.failedSteps, ['work'])
+    const status = await h.tools.get('awf_status').execute({})
+    assert.match(status.content, /failed agent steps work/)
+
+    await h.tools.get('awf_run').execute({ workflow: 'demo' }, { sessionID: 'ses_1' })
+    const deadline = Date.now() + 5000
+    while (!h.synthetics.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.match(h.synthetics[0].text, /state="error"/)
+  } finally {
+    if (previous === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = previous
+    await cleanup()
+  }
 })

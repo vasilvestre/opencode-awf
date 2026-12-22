@@ -18,10 +18,10 @@ workflow-like work as proposals.
 | `lib/delivery.js` | Pure helpers around queued prompt results |
 | `lib/broker.js` | Loopback HTTP broker that queues prompts in the session and waits |
 | `lib/run.js` | Input preparation, `awf-worker` session launch, `awf run` spawn, parent notice, completion wait |
-| `lib/result.js` | Reads AWF state and formats the parent completion notice |
+| `lib/result.js` | Reads AWF state, finds failed agent steps and formats the parent completion notice |
 | `lib/follow.js` | Run status formatting and bounded log follow |
 | `lib/shim.js` | Writes the executable `opencode` shim |
-| `shim/opencode.mjs` | Intercepts `opencode run`, passes other subcommands through |
+| `shim/opencode.cjs` | Intercepts `opencode run`, passes other subcommands through |
 | `lib/gaps.js` | Command classifier, JSONL gap tracker and summary |
 
 ## Hard rules
@@ -35,9 +35,10 @@ workflow-like work as proposals.
   the `opencode` provider is bridged; other providers fail clearly instead of
   opening another session.
 - **The routing rule is conditional.** A `session.context` hook adds the AWF
-  rule to a session's system prompt only while workflows are installed and the
-  session agent's tool map includes `awf_run`. Never put it in static agent
-  prompts; the worker never receives it.
+  rule to a session's system prompt only while workflows are installed, the
+  session agent's tool map includes `awf_run` and the session has no parent.
+  Never put it in static agent prompts; subagents and the worker never
+  receive it.
 - **The worker session is minimal.** The `awf-worker` agent denies the AWF
   tools, nested subagents, questions, skill loading and the default
   `workerDeny` tool schemas. Keep worker steps self-contained and file-based;
@@ -63,6 +64,12 @@ workflow-like work as proposals.
   hold the session id, signature names and matched workflow names only.
 - **Gap detection never creates or installs a workflow.** It writes JSONL and
   the `awf_gaps` tool reads it.
+- **The shim stays CommonJS and never uses `fetch`.** It is installed without an
+  extension and runs on the machine's own Node, so `import` breaks it before
+  Node 20.19. `fetch` drops a step after 300 seconds.
+- **A failed agent step is always reported.** AWF exits 0 when a workflow
+  routes a failure to another state. `awf_run`, the notice, the run record and
+  the metrics name every agent step whose last attempt failed.
 - **The shim never recurses.** It resolves the real `opencode` binary skipping
   its own directory and passes non-`run` calls through unchanged.
 - **No guessed machine paths.** The plugin reads only AWF state and explicit

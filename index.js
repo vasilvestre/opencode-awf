@@ -303,7 +303,11 @@ export default {
             }
             return {
               content: `${waited.text}\n\nStarted${where}. The workflow ended while you waited; do not call awf_follow.`,
-              metadata: { ...metadata, status: waited.run.status },
+              metadata: {
+                ...metadata,
+                status: waited.run.status,
+                ...(waited.run.failedSteps?.length ? { failedSteps: waited.run.failedSteps } : {}),
+              },
             }
           }
           return {
@@ -366,10 +370,29 @@ export default {
       }
     })
 
+    // A subagent does one delegated task and must not route it to a workflow.
+    // Its session has a parent. An agent's mode is not enough: an agent with
+    // mode `all` runs as either. A session never changes parent, so one lookup
+    // per session is enough.
+    const subagentSessions = new Map()
+    async function isSubagentSession(sessionID) {
+      if (!sessionID || typeof ctx.session?.get !== 'function') return false
+      if (!subagentSessions.has(sessionID)) {
+        try {
+          const session = await ctx.session.get({ sessionID })
+          subagentSessions.set(sessionID, Boolean((session?.data ?? session)?.parentID))
+        } catch {
+          return false
+        }
+      }
+      return subagentSessions.get(sessionID)
+    }
+
     if (ctx.session?.hook) {
-      await ctx.session.hook('context', (event) => {
+      await ctx.session.hook('context', async (event) => {
         if (!Array.isArray(event?.system) || event.agent === WORKER_AGENT) return
         if (!event.tools || !Object.hasOwn(event.tools, 'awf_run')) return
+        if (await isSubagentSession(event.sessionID)) return
         const text = routingInstruction(catalog.workflows)
         if (text) event.system.push({ type: 'text', text })
       })

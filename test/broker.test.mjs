@@ -70,6 +70,28 @@ test('broker asks the run for a fresh step session when configured', async () =>
   await broker.close()
 })
 
+test('broker sends headers at once and keeps a slow step alive', async () => {
+  const pending = [{ id: 'msg_1', type: 'user', content: [{ type: 'text', text: 'slow' }] }]
+  const done = [
+    ...pending,
+    { id: 'msg_2', type: 'assistant', content: [{ type: 'text', text: 'late answer' }], finish: 'stop', time: { completed: 2 } },
+  ]
+  const broker = createBroker({
+    ctx: fakeCtx([], [{ data: pending }, { data: done }]),
+    stepTimeoutMs: 5000,
+    keepAliveMs: 50,
+  })
+  const url = await broker.listen()
+  broker.register('tok', { sessionID: 's1', runID: 'r1', workflow: 'review-pr' })
+  const startedAt = Date.now()
+  const response = await fetch(`${url}/step`, { method: 'POST', body: JSON.stringify({ token: 'tok', text: 'slow' }) })
+  assert.ok(Date.now() - startedAt < 400, 'headers must not wait for the step')
+  const body = await response.text()
+  assert.match(body, /^ +\{/)
+  assert.deepEqual(JSON.parse(body), { ok: true, text: 'late answer' })
+  await broker.close()
+})
+
 test('broker rejects an unknown token', async () => {
   const broker = createBroker({ ctx: fakeCtx([], [[]]), stepTimeoutMs: 1000 })
   const url = await broker.listen()
@@ -100,7 +122,7 @@ test('the opencode shim posts the prompt to the broker and emits NDJSON', async 
   const fakeOpenCode = join(dir, 'opencode-real')
   writeFileSync(fakeOpenCode, '#!/bin/sh\necho passthrough "$@"\n')
   chmodSync(fakeOpenCode, 0o755)
-  const shim = new URL('../shim/opencode.mjs', import.meta.url).pathname
+  const shim = new URL('../shim/opencode.cjs', import.meta.url).pathname
   const child = spawn(process.execPath, [shim, 'run', 'the prompt', '--format', 'json'], {
     env: {
       ...process.env,

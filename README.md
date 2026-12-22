@@ -33,14 +33,16 @@ It also records workflow-like work that no workflow caught, as proposals only.
    receive a background result, such as a headless `opencode run`: the tool
    call blocks until the run ends and returns the same result in the tool
    response. No duplicate `<background-result>` notice is sent for that run.
+   When an agent step failed, the result names it, even if AWF exits 0 because
+   the workflow routed the failure to another state.
    The worker session is minimal: it denies AWF tools, nested subagents,
    questions and, unless `workerSkills` is true, skill loading.
 3. **Agents are told when to use AWF.** While workflows are installed, the
-   plugin adds a rule to the system prompt of every agent whose tools include
-   `awf_run`: check the `awf-*` skills and prefer `awf_run` before manual
+   plugin adds a rule to the system prompt of every main session whose tools
+   include `awf_run`: check the `awf-*` skills and prefer `awf_run` before manual
    `gh`/`git` work on a GitHub issue, pull request or CI check. The rule
-   refreshes with the workflow catalog. Agents without `awf_run` and the
-   worker itself do not receive it.
+   refreshes with the workflow catalog. Agents without `awf_run`,
+   subagent sessions and the worker itself do not receive it.
 4. **Uncaught work is recorded.** Tool calls are classified (`gh pr view`,
    `gh pr create`, `git rebase`, and a few others). On idle, a session that did
    workflow-like work without `awf_run` gets a JSONL record in
@@ -54,6 +56,7 @@ options, or set `DOTS_HOME` and `STATE_DIR` in the environment.
 ## Requirements
 
 - OpenCode v2 plugin API.
+- Node 18 or later on `PATH`: the `opencode` shim runs on it.
 - `awf` 0.13.1 or later with at least one installed workflow pack or global
   workflow.
 - `gh`, `git`, `jq` and whatever the workflow prompts need.
@@ -144,6 +147,10 @@ The plugin does nothing when `awf` cannot be found.
   steps go through the in-session broker, and letting AWF call
   `opencode mcp list` boots a second OpenCode location in the state directory,
   which reloads plugins and interrupts a blocked `awf_run` tool call.
+- **A global wildcard allow removes the worker's limits.** A top-level
+  `{ "action": "*", "resource": "*", "effect": "allow" }` permission wins over
+  the denies of every agent. The worker then sees the AWF tools and skills.
+  Allow named actions instead.
 - **Gap detection is heuristic.** It classifies shell commands, not intent, and
   writes proposals only.
 - **Each run opens a worker session.** The `awf-worker` subagent is hidden
