@@ -94,6 +94,18 @@ function routingInstruction(workflows) {
   )
 }
 
+// A subagent that may not edit files, or may not use the shell, must not get
+// both back through a workflow: the worker has them. The rule reads the agent's
+// own permissions, so it needs no list of names and works with any agent set.
+export function isReadOnlySubagent(agent) {
+  if (agent?.mode !== 'subagent' || agent.id === WORKER_AGENT) return false
+  const rules = Array.isArray(agent.permissions) ? agent.permissions : []
+  return ['edit', 'shell'].some((action) => {
+    const last = rules.filter((rule) => (rule.action === action || rule.action === '*') && rule.resource === '*').at(-1)
+    return last?.effect === 'deny'
+  })
+}
+
 function gapsReport(dataDir, input) {
   const limit = Number.isInteger(input?.limit) && input.limit > 0 ? Math.min(input.limit, 500) : 100
   const summary = summarizeGaps(dataDir, limit)
@@ -131,8 +143,36 @@ export default {
     }
     log('setup', { outcome: 'ready', workflows: catalog.workflows.length, activePack: catalog.activePack })
 
+    // The transform below hides awf_run from the read-only subagents registered
+    // before this plugin. A package loaded later adds its agents after it, so
+    // the call itself checks again.
+    async function assertMayStart(context) {
+      if (typeof ctx.agent?.list !== 'function') return
+      let agent
+      try {
+        const session = await ctx.session.get({ sessionID: context.sessionID })
+        const id = context.agent ?? (session?.data ?? session)?.agent
+        const listed = await ctx.agent.list()
+        agent = (Array.isArray(listed) ? listed : listed?.data ?? []).find((item) => item.id === id)
+      } catch {
+        return
+      }
+      if (isReadOnlySubagent(agent)) {
+        throw new Error(`the read-only agent "${agent.id}" cannot start a workflow, because its worker can edit files; report back instead`)
+      }
+    }
+
     if (ctx.agent?.transform) {
       await ctx.agent.transform((editor) => {
+        for (const { id } of (editor.list?.() ?? []).filter(isReadOnlySubagent)) {
+          editor.update(id, (agent) => {
+            agent.permissions.push(
+              { action: 'awf_run', resource: '*', effect: 'deny' },
+              // The generated skills only explain how to call awf_run.
+              { action: 'skill', resource: 'awf-*', effect: 'deny' },
+            )
+          })
+        }
         editor.update(WORKER_AGENT, (agent) => {
           agent.name = 'AWF Worker'
           agent.mode = 'subagent'
@@ -235,6 +275,7 @@ export default {
         options: { codemode: false },
         input: runInputSchema(catalog),
         execute: async (input, context) => {
+          await assertMayStart(context)
           let workflow = findWorkflow(catalog, input?.workflow)
           if (!workflow) {
             await refreshCatalog()

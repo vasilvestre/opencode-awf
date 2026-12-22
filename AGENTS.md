@@ -39,6 +39,9 @@ workflow-like work as proposals.
   session agent's tool map includes `awf_run` and the session has no parent.
   Never put it in static agent prompts; subagents and the worker never
   receive it.
+- **A read-only subagent cannot start a workflow.** A subagent whose own rules
+  deny every `edit` or every `shell` loses `awf_run` and the `awf-*` skills.
+  The rule belongs here: agent packages must not know about AWF.
 - **The worker session is minimal.** The `awf-worker` agent denies the AWF
   tools, nested subagents, questions, skill loading and the default
   `workerDeny` tool schemas. Keep worker steps self-contained and file-based;

@@ -43,6 +43,12 @@ It also records workflow-like work that no workflow caught, as proposals only.
    `gh`/`git` work on a GitHub issue, pull request or CI check. The rule
    refreshes with the workflow catalog. Agents without `awf_run`,
    subagent sessions and the worker itself do not receive it.
+   A subagent that may not edit files or use the shell cannot call `awf_run` and
+   does not see the `awf-*` skills, because the worker could do both for it.
+   Load this plugin after the packages that register agents. In the other order
+   the agent still sees the tool, and the call is refused. A global
+   `edit` and `shell` allow in your config overrides an agent's own denies, so
+   that agent is no longer read-only and the late check lets it through.
 4. **Uncaught work is recorded.** Tool calls are classified (`gh pr view`,
    `gh pr create`, `git rebase`, and a few others). On idle, a session that did
    workflow-like work without `awf_run` gets a JSONL record in

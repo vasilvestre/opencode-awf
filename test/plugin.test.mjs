@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import plugin from '../index.js'
+import plugin, { isReadOnlySubagent } from '../index.js'
 
 function fakeEditor(items) {
   return {
@@ -31,8 +31,10 @@ function harness() {
   const ctx = {
     options: {},
     agent: {
+      list: async () => ({ data: [...agents.values()] }),
       transform: async (callback) => {
         callback({
+          list: () => [...agents.values()],
           update: (id, update) => {
             const agent = agents.get(id) ?? {
               id,
@@ -169,7 +171,15 @@ exit 1
     opencodeBin: '/bin/true',
     log: false,
   }
+  const agent = (id, mode, ...permissions) => h.agents.set(id, { id, mode, permissions })
+  agent('looks-only', 'subagent', { action: 'edit', resource: '*', effect: 'deny' })
+  agent('writes', 'subagent')
   const cleanup = await plugin.setup(h.ctx)
+  assert.deepEqual(h.agents.get('looks-only').permissions.slice(1), [
+    { action: 'awf_run', resource: '*', effect: 'deny' },
+    { action: 'skill', resource: 'awf-*', effect: 'deny' },
+  ])
+  assert.deepEqual(h.agents.get('writes').permissions, [])
   assert.equal(h.skills.length, 1)
   assert.equal(h.skills[0].id, 'awf-demo')
   const worker = h.agents.get('awf-worker')
@@ -202,6 +212,17 @@ exit 1
   const agentSystem = []
   await h.sessionHooks.get('context')({ agent: 'explore', system: agentSystem, tools: { read: {} } })
   assert.equal(agentSystem.length, 0)
+
+  // Registered after this plugin, so the transform never saw it.
+  agent('late-reader', 'subagent', { action: 'edit', resource: '*', effect: 'deny' })
+  await assert.rejects(
+    h.tools.get('awf_run').execute(
+      { workflow: 'demo', inputs: { repo: 'o/r', issue: '1' } },
+      { sessionID: 'ses_child', agent: 'late-reader' },
+    ),
+    /read-only agent "late-reader" cannot start a workflow/,
+  )
+  assert.equal(h.sessions.length, 0)
 
   const result = await h.tools.get('awf_run').execute(
     { workflow: 'demo', inputs: { repo: 'o/r', issue: '1' } },
@@ -293,4 +314,17 @@ test('awf_run reports a failed agent step when the workflow still exits 0', asyn
     else process.env.XDG_DATA_HOME = previous
     await cleanup()
   }
+})
+
+test('a read-only subagent is recognised from its own permissions', () => {
+  const rule = (action, effect, resource = '*') => ({ action, resource, effect })
+  const sub = (...permissions) => isReadOnlySubagent({ id: 'x', mode: 'subagent', permissions })
+  assert.equal(sub(rule('edit', 'deny')), true)
+  assert.equal(sub(rule('*', 'allow'), rule('shell', 'deny'), rule('shell', 'allow', 'gh *')), true)
+  assert.equal(sub(rule('*', 'deny'), rule('read', 'allow')), true)
+  assert.equal(sub(rule('edit', 'deny'), rule('edit', 'allow')), false)
+  assert.equal(sub(rule('edit', 'deny', '*.lock')), false)
+  assert.equal(sub(), false)
+  assert.equal(isReadOnlySubagent({ id: 'plan', mode: 'primary', permissions: [rule('edit', 'deny')] }), false)
+  assert.equal(isReadOnlySubagent({ id: 'awf-worker', mode: 'subagent', permissions: [rule('edit', 'deny')] }), false)
 })
