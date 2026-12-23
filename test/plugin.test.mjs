@@ -198,7 +198,9 @@ exit 1
   const system = []
   await h.sessionHooks.get('context')({ agent: 'orchestrator', system, tools: { awf_run: {} } })
   assert.equal(system.length, 1)
-  assert.match(system[0].text, /prefer awf_run/)
+  assert.match(system[0].text, /call awf_run only when one matches/)
+  assert.match(system[0].text, /do not open workflow files or pack sources/)
+  assert.match(system[0].text, /awf-create-pr for a pull request with no existing issue/)
   assert.match(system[0].text, /demo\(repo, issue\)/)
   const workerSystem = []
   await h.sessionHooks.get('context')({ agent: 'awf-worker', system: workerSystem, tools: { awf_run: {} } })

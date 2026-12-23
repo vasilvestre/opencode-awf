@@ -39,10 +39,12 @@ It also records workflow-like work that no workflow caught, as proposals only.
    questions and, unless `workerSkills` is true, skill loading.
 3. **Agents are told when to use AWF.** While workflows are installed, the
    plugin adds a rule to the system prompt of every main session whose tools
-   include `awf_run`: check the `awf-*` skills and prefer `awf_run` before manual
-   `gh`/`git` work on a GitHub issue, pull request or CI check. The rule
-   refreshes with the workflow catalog. Agents without `awf_run`,
-   subagent sessions and the worker itself do not receive it.
+   include `awf_run`: check the `awf-*` skill descriptions before manual `gh`/`git`
+   work on a GitHub issue, pull request or CI check, and call `awf_run` only
+   when one matches; otherwise say no workflow covers it and do the work
+   directly, without reading workflow files. The rule refreshes with the
+   workflow catalog. Agents without `awf_run`, subagent sessions and the worker
+   itself do not receive it.
    A subagent that may not edit files or use the shell cannot call `awf_run` and
    does not see the `awf-*` skills, because the worker could do both for it.
    Load this plugin after the packages that register agents. In the other order

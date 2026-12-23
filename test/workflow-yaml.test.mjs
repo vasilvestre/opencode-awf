@@ -133,3 +133,16 @@ states:
   assert.deepEqual(parsed.agentSteps, ['work', 'review'])
   assert.equal(parsed.inputs.length, 1)
 })
+
+test('create-pr description covers a change with no existing issue', () => {
+  const skill = buildSkill({ name: 'create-pr', path: '/tmp/create-pr.yaml', inputs: [] })
+  assert.match(skill.description, /no existing issue/)
+  assert.match(skill.description, /En français :/)
+  assert.ok(skill.description.length <= 260)
+})
+
+test('file-upstream description says it never opens a pull request', () => {
+  const skill = buildSkill({ name: 'file-upstream', path: '/tmp/file-upstream.yaml', inputs: [] })
+  assert.match(skill.description, /never opens a pull request/)
+  assert.match(skill.description, /En français :/)
+})

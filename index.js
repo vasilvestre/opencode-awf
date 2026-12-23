@@ -86,9 +86,10 @@ function routingInstruction(workflows) {
   const list = workflows.map(inputSignature).join(', ')
   return (
     'Before any GitHub issue, pull request or CI work (including gh and git commands), ' +
-    'check the available awf-* skills and prefer awf_run with the matching workflow, unless the user explicitly asks not to use AWF. ' +
-    'Common matches: awf-fix-issue for fixing an issue or implementing a ticket, awf-review-pr for reviewing a PR, ' +
-    'awf-fix-ci for failing checks, awf-reply-pr for replying to review comments. ' +
+    'check the awf-* skill descriptions and call awf_run only when one matches the request, unless the user explicitly asks not to use AWF. ' +
+    'When no description matches, say that no AWF workflow covers it and do the work directly or ask the user; do not open workflow files or pack sources to look for one. ' +
+    'Common matches: awf-fix-issue for fixing an issue or implementing a ticket, awf-create-pr for a pull request with no existing issue, ' +
+    'awf-review-pr for reviewing a PR, awf-fix-ci for failing checks, awf-reply-pr for replying to review comments. ' +
     'AWF runs its agent steps in a dedicated worker subagent. ' +
     `Installed workflows: ${list}.`
   )
