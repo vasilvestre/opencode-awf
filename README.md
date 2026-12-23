@@ -51,11 +51,11 @@ It also records workflow-like work that no workflow caught, as proposals only.
    the agent still sees the tool, and the call is refused. A global
    `edit` and `shell` allow in your config overrides an agent's own denies, so
    that agent is no longer read-only and the late check lets it through.
-4. **Uncaught work is recorded.** Tool calls are classified (`gh pr view`,
-   `gh pr create`, `git rebase`, and a few others). On idle, a session that did
-   workflow-like work without `awf_run` gets a JSONL record in
-   `~/.local/share/opencode/awf/gaps.jsonl`. `awf_gaps` summarises the records.
-   The plugin never writes or installs a workflow.
+4. **Repeated work is found on demand.** `awf_gaps` reads the local OpenCode
+   history and groups the runs of requests that only used the shell. It ranks
+   the groups by the tokens one workflow call would save at best, with the
+   sessions as evidence. It keeps no record, shows no prompt or argument, and
+   never writes or installs a workflow.
 
 The dashboard, queue, watcher and workers of `opencode-dots` are not used.
 The plugin never guesses machine paths: set `dotsHome` and `stateDir` as
