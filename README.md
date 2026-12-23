@@ -123,7 +123,7 @@ The plugin does nothing when `awf` cannot be found.
 
 | Tool | What it does |
 | --- | --- |
-| `awf_run` | Start a workflow with `{ workflow, inputs }` in a dedicated `awf-worker` subagent session. It returns immediately and a background-result arrives when the run ends. Add `wait: true` (and optional `waitMs`) to block the call, send `progress` status updates and get the final result in the tool response instead. |
+| `awf_run` | Start a workflow with `{ workflow, inputs }` in a dedicated `awf-worker` subagent session. It returns immediately and a background-result arrives when the run ends. Add `wait: true` (and optional `waitMs`) to block the call, send `progress` status updates and get the final result in the tool response instead. When a step printed `SKIP: reason`, the result gives that reason. A clean run leaves log paths and session ids out. |
 | `awf_status` | Show recent runs, their status, worker session and log path. Pass `run` for the log tail. |
 | `awf_follow` | Show one run status and log tail. Set `waitMs` to wait up to 15 seconds for new output or a status change. |
 | `awf_gaps` | Show uncovered signatures (with a suggested workflow name) and missed existing workflows. |
