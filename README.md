@@ -107,10 +107,12 @@ The plugin does nothing when `awf` cannot be found.
 | `workflowsDir` | `~/.config/awf/workflows` | Global workflows. |
 | `dotsHome` | `DOTS_HOME` | Exported as `DOTS_HOME` to workflow shell steps. |
 | `stateDir` | `STATE_DIR` | Exported as `STATE_DIR` and used as the run working directory. |
-| `dataDir` | `~/.local/share/opencode/awf` | Run status, logs and gap records. |
+| `dataDir` | `~/.local/share/opencode/awf` | Run status and logs. |
 | `shimDir` | `<dataDir>/bin` | Where the `opencode` shim is written. |
 | `skills` | `true` | Generate and refresh workflow skills. |
-| `gaps` | `true` | Record uncaught workflow-like work. |
+| `gaps` | `true` | Add the `awf_gaps` tool. |
+| `historyDb` | `opencode/opencode.db` in `XDG_DATA_HOME` or `~/.local/share` | The history `awf_gaps` reads, never writes. |
+| `gapsIgnore` | `[]` | Directories to leave out, for automations and benches. An absolute path covers its content, other text matches any path that contains it. The temporary directory and `stateDir` are always left out. |
 | `stepTimeoutMs` | `1800000` | How long the broker waits for one queued step. |
 | `waitTimeoutMs` | `1800000` | Maximum time `awf_run` with `wait: true` blocks before returning the running status. |
 | `progressIntervalMs` | `5000` | Minimum interval for `progress` status updates while `awf_run` waits. Set `0` to disable them. |
@@ -126,7 +128,7 @@ The plugin does nothing when `awf` cannot be found.
 | `awf_run` | Start a workflow with `{ workflow, inputs }` in a dedicated `awf-worker` subagent session. It returns immediately and a background-result arrives when the run ends. Add `wait: true` (and optional `waitMs`) to block the call, send `progress` status updates and get the final result in the tool response instead. When a step printed `SKIP: reason`, the result gives that reason. A clean run leaves log paths and session ids out. |
 | `awf_status` | Show recent runs, their status, worker session and log path. Pass `run` for the log tail. |
 | `awf_follow` | Show one run status and log tail. Set `waitMs` to wait up to 15 seconds for new output or a status change. |
-| `awf_gaps` | Show uncovered signatures (with a suggested workflow name) and missed existing workflows. |
+| `awf_gaps` | Rank the shell work that comes back in your OpenCode history, by the tokens a workflow would save at best. `days` (30) and `limit` (5) are optional. |
 
 ## Limits to know
 
@@ -162,8 +164,9 @@ The plugin does nothing when `awf` cannot be found.
   `{ "action": "*", "resource": "*", "effect": "allow" }` permission wins over
   the denies of every agent. The worker then sees the AWF tools and skills.
   Allow named actions instead.
-- **Gap detection is heuristic.** It classifies shell commands, not intent, and
-  writes proposals only.
+- **`awf_gaps` counts commands, not intent.** It groups runs of requests that
+  only used the shell, so work done through other tools is missing. The saving
+  is an upper bound: it assumes one workflow call replaces the whole run.
 - **Each run opens a worker session.** The `awf-worker` subagent is hidden
   from the subagent picker and cannot call `awf_run`. The worker session stays
   in the session list for inspection.

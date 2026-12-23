@@ -4,16 +4,17 @@
 // in a dedicated AWF worker subagent, and runs each agent step there through a
 // loopback broker and a tiny `opencode` shim.
 //
-// It also watches tool calls for manual work that no workflow caught and writes
-// a proposal record on idle. Proposals never edit or install a workflow.
+// `awf_gaps` reads the local OpenCode history and ranks the shell work that
+// comes back. It proposes only: it never edits or installs a workflow.
 
 import { existsSync, watch } from 'node:fs'
 import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { makeLogger } from '@vasilvestre/opencode-plugin-kit'
 import { createBroker } from './lib/broker.js'
 import { discoverCatalog, findWorkflow, inputSignature } from './lib/catalog.js'
 import { resolveConfig } from './lib/config.js'
-import { createGapTracker, summarizeGaps } from './lib/gaps.js'
+import { formatRepeats } from './lib/history.js'
 import { followRun, formatRun, pickRun } from './lib/follow.js'
 import { createRunManager, resolveExecutable, tailLog, WORKER_AGENT } from './lib/run.js'
 import { buildSkill } from './lib/skills.js'
@@ -107,26 +108,30 @@ export function isReadOnlySubagent(agent) {
   })
 }
 
-function gapsReport(dataDir, input) {
-  const limit = Number.isInteger(input?.limit) && input.limit > 0 ? Math.min(input.limit, 500) : 100
-  const summary = summarizeGaps(dataDir, limit)
-  if (summary.total === 0) return 'No uncaught work recorded yet. Proposals appear after a session does workflow-like work without awf_run.'
-  const lines = [
-    `Records: ${summary.total}`,
-    '',
-    'Uncovered work (no workflow covers it):',
-    ...(summary.uncovered.length
-      ? summary.uncovered.map((entry) => `- ${entry.signature}: ${entry.sessions} session(s), suggested workflow name: ${entry.suggested}`)
-      : ['- none']),
-    '',
-    'Matched an existing workflow but awf_run was not used:',
-    ...(summary.missed.length
-      ? summary.missed.map((entry) => `- ${entry.workflow}: ${entry.sessions} session(s)`)
-      : ['- none']),
-    '',
-    'Proposals are recorded only; create a workflow in your pack when a pattern repeats.',
-  ]
-  return lines.join('\n')
+// Runs the history reader in a thread and returns its text.
+function gapsReport(config, installed, input, signal) {
+  const days = Math.min(Math.max(Number.isInteger(input?.days) ? input.days : 30, 1), 365)
+  const limit = Math.min(Math.max(Number.isInteger(input?.limit) ? input.limit : 5, 1), 20)
+  if (!existsSync(config.historyDb)) return `No OpenCode history at ${config.historyDb}. Set the historyDb option.`
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL('./lib/history-worker.js', import.meta.url), {
+      workerData: { file: config.historyDb, since: Date.now() - days * 86_400_000, ignore: config.gapsIgnore, limit, installed },
+    })
+    let settled = false
+    const finish = (text) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener?.('abort', stop)
+      worker.terminate()
+      resolve(text)
+    }
+    const stop = () => finish('Stopped before the end of the history.')
+    const timer = setTimeout(() => finish(`The history took more than 2 minutes to read. Ask for fewer days than ${days}.`), 120_000)
+    signal?.addEventListener?.('abort', stop)
+    worker.on('message', ({ report, error }) => finish(error ? `Could not read the OpenCode history: ${error}` : formatRepeats(report, days)))
+    worker.on('error', (error) => finish(`Could not read the OpenCode history: ${error?.message ?? error}`))
+  })
 }
 
 export default {
@@ -217,14 +222,6 @@ export default {
       broker = undefined
     }
     const runs = broker ? createRunManager({ ctx, config, broker, log }) : undefined
-
-    const tracker = config.gaps
-      ? createGapTracker({
-          dataDir: config.dataDir,
-          log,
-          isWorkflowActive: (sessionID) => runs?.isWorkflowActive(sessionID) ?? false,
-        })
-      : undefined
 
     if (config.skills) {
       await ctx.skill.transform((editor) => {
@@ -405,14 +402,20 @@ export default {
       if (config.gaps) {
         editor.add({
           name: 'awf_gaps',
-          description: 'Show manual workflow-like work that AWF workflows did not catch, as proposals only.',
+          description:
+            'Find shell work that comes back in the local OpenCode history and could become an AWF workflow, ranked by the tokens it would save. Use it when the user asks what to automate. Read only.',
           options: { codemode: false },
           input: {
             type: 'object',
-            properties: { limit: { type: 'integer', description: 'How many recent records to read.' } },
+            properties: {
+              days: { type: 'integer', description: 'How far to look back, default 30.' },
+              limit: { type: 'integer', description: 'How many groups to show, default 5.' },
+            },
             additionalProperties: false,
           },
-          execute: async (input) => ({ content: gapsReport(config.dataDir, input) }),
+          execute: async (input, context) => ({
+            content: await gapsReport(config, catalog.workflows.map((workflow) => workflow.name), input, context?.signal),
+          }),
         })
       }
     })
@@ -443,19 +446,6 @@ export default {
         const text = routingInstruction(catalog.workflows)
         if (text) event.system.push({ type: 'text', text })
       })
-    }
-
-    if (tracker) {
-      try {
-        await ctx.tool.hook('execute.after', async (event) => {
-          tracker.observe(event)
-        })
-        await ctx.session.hook('experimental.idle', async (event) => {
-          tracker.consumeIdle(event?.sessionID)
-        })
-      } catch (error) {
-        log('gaps', { status: 'hooks_failed' })
-      }
     }
 
     const scheduleRefresh = (() => {

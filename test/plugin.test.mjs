@@ -163,6 +163,7 @@ exit 1
   h.ctx.options = {
     awfBin: fakeAwf,
     packsDir,
+    historyDb: '/missing.db',
     workflowsDir,
     stateDir: join(root, 'state'),
     dataDir: join(root, 'data'),
@@ -192,8 +193,8 @@ exit 1
   assert.ok(h.tools.has('awf_status'))
   assert.ok(h.tools.has('awf_follow'))
   assert.ok(h.tools.has('awf_gaps'))
-  assert.ok(h.toolHooks.has('execute.after'))
-  assert.ok(h.sessionHooks.has('experimental.idle'))
+  assert.ok(!h.toolHooks.has('execute.after'), 'the history is read on demand, no tool call is watched')
+  assert.match((await h.tools.get('awf_gaps').execute({}, {})).content, /No OpenCode history at .*missing\.db/)
   assert.ok(h.sessionHooks.has('context'))
   const system = []
   await h.sessionHooks.get('context')({ agent: 'orchestrator', system, tools: { awf_run: {} } })
