@@ -349,7 +349,7 @@ export default {
               }
             }
             return {
-              content: `${waited.text}\n\nStarted${where}. The workflow ended while you waited; do not call awf_follow.`,
+              content: `${waited.text}\n\nThe run is over; do not call awf_follow.`,
               metadata: {
                 ...metadata,
                 status: waited.run.status,

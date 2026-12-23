@@ -28,7 +28,7 @@ test('summarizes loop passes, result text and posted URLs from AWF state', () =>
     'https://github.com/owner/repo/pull/33#issuecomment-123',
     'https://github.com/owner/repo/pull/33',
   ])
-  assert.deepEqual(summarizeState(undefined), { loopPasses: null, summary: '', urls: [] })
+  assert.deepEqual(summarizeState(undefined), { loopPasses: null, summary: '', urls: [], skipped: [] })
 })
 
 test('readRunDetails joins the log workflow id to its AWF state file', () => {
@@ -50,7 +50,7 @@ test('readRunDetails joins the log workflow id to its AWF state file', () => {
   assert.deepEqual(details.urls, ['https://github.com/owner/repo/pull/9'])
 })
 
-test('formats a completed worker result with loop count, URL, logs and sessions', () => {
+test('a clean result keeps the outcome and leaves the logs out', () => {
   const text = formatRunResult({
     workflow: 'review-pr',
     runId: 'run-1',
@@ -67,8 +67,11 @@ test('formats a completed worker result with loop count, URL, logs and sessions'
   assert.match(text, /Loop passes: 2\./)
   assert.match(text, /Result: Review postée sur owner\/repo#9/)
   assert.match(text, /Posted: https:\/\/github.com\/owner\/repo\/pull\/9/)
-  assert.match(text, /awf_status run="run-1"; awf status wf-1; log \/tmp\/run\.log/)
-  assert.match(text, /Sessions: parent ses_parent, worker ses_worker\./)
+  assert.match(text, /awf_status run="run-1"/)
+  assert.doesNotMatch(text, /run\.log|wf-1|ses_/)
+  const silent = formatRunResult({ workflow: 'w', runId: 'run-1', workflowId: 'wf-1', logPath: '/tmp/run.log', workerSessionID: 'ses_worker' })
+  assert.match(silent, /awf_status run="run-1"; awf status wf-1; log \/tmp\/run\.log/, 'a run that says nothing keeps its trail')
+  assert.match(silent, /Sessions: worker ses_worker\./)
 })
 
 test('formats a failed worker result', () => {
@@ -86,4 +89,20 @@ test('a completed workflow names the agent steps that failed', () => {
   const failed = formatRunResult({ workflow: 'bench-task', runId: 'r', status: 'failed', failure: 'exit 3', failedSteps })
   assert.match(failed, /failed: exit 3\.\nFailed agent steps: work\./)
   assert.deepEqual(failedAgentSteps(undefined, ['work']), [])
+})
+
+test('a skipped run gives the reason of the workflow', () => {
+  const details = summarizeState({
+    States: {
+      guard: { Output: 'SKIP: already a single commit\n' },
+      other: { Output: 'the text SKIP: inside a line is not a reason\nSKIP' },
+      notify: { Output: 'nothing pushed\n' },
+    },
+  })
+  assert.deepEqual(details.skipped, ['guard: already a single commit'])
+  const text = formatRunResult({ workflow: 'squash-pr', runId: 'r', ...details })
+  assert.match(text, /Skipped on purpose at step guard: already a single commit\./)
+  assert.match(text, /Result: nothing pushed/)
+  const failed = formatRunResult({ workflow: 'squash-pr', runId: 'r', status: 'failed', failure: 'exit 1', logPath: '/tmp/r.log' })
+  assert.match(failed, /log \/tmp\/r\.log/, 'a failure keeps its trail')
 })
