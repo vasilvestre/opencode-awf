@@ -146,6 +146,9 @@ The plugin does nothing when `awf` cannot be found.
 - **The run is in the plugin process.** Restarting the OpenCode service stops
   the broker and any workflow waiting for a step. Check `awf_status` after a
   restart.
+- **Stopping `awf_run` stops the workflow.** This holds for a call with
+  `wait: true`: interrupting it ends the AWF run and its worker. A run started
+  without `wait` goes on after the turn ends.
 - **`awf_follow` waits at most 15 seconds.** Use `awf_run` with `wait: true`
   when the caller must stay in the turn until the run ends. `wait` blocks up
   to `waitTimeoutMs` (30 minutes by default) and returns the current status

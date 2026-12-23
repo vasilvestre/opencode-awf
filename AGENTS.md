@@ -73,6 +73,12 @@ workflow-like work as proposals.
 - **A failed agent step is always reported.** AWF exits 0 when a workflow
   routes a failure to another state. `awf_run`, the notice, the run record and
   the metrics name every agent step whose last attempt failed.
+- **Only `idle` ends a step that failed.** OpenCode retries a lost connection
+  in a new assistant message, so an errored message is not the end. The `idle`
+  message carries the final outcome.
+- **No worker outlives its step.** When the broker stops waiting, on a timeout
+  or because AWF closed the request, it interrupts the worker session. When the
+  user stops an `awf_run` call made with `wait: true`, the plugin kills the run.
 - **The shim never recurses.** It resolves the real `opencode` binary skipping
   its own directory and passes non-`run` calls through unchanged.
 - **No guessed machine paths.** The plugin reads only AWF state and explicit

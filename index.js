@@ -330,6 +330,11 @@ export default {
             let waited
             try {
               waited = await runs.waitForRun(started.runId, { timeoutMs, signal: context?.signal })
+            } catch (error) {
+              // The user stopped the call that owns this run. Nobody would read
+              // its result, and its worker would go on editing files.
+              if (error?.name === 'AbortError') runs.stop(started.runId)
+              throw error
             } finally {
               if (progressTimer) clearInterval(progressTimer)
               await publishProgress(true)

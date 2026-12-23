@@ -147,3 +147,28 @@ test('the opencode shim posts the prompt to the broker and emits NDJSON', async 
   assert.equal(events.at(-1).type, 'step_finish')
   await new Promise((resolve) => server.close(resolve))
 })
+
+test('broker interrupts the worker when it stops waiting for the step', async () => {
+  const working = [{ id: 'msg_1', type: 'user', content: [{ type: 'text', text: 'x' }] }]
+  const interrupted = []
+  const ctx = fakeCtx([], [{ data: working }])
+  ctx.session.interrupt = async ({ sessionID }) => interrupted.push(sessionID)
+  const broker = createBroker({ ctx, stepTimeoutMs: 100 })
+  const url = await broker.listen()
+  broker.register('tok', { sessionID: 's1', runID: 'r1', workflow: 'review-pr' })
+  const post = (signal) =>
+    fetch(`${url}/step`, { method: 'POST', body: JSON.stringify({ token: 'tok', text: 'x' }), signal })
+
+  const timedOut = await (await post()).json()
+  assert.equal(timedOut.ok, false)
+  assert.deepEqual(interrupted, ['s1'], 'after a timeout')
+
+  const controller = new AbortController()
+  const response = await post(controller.signal)
+  controller.abort()
+  await response.text().catch(() => {})
+  const deadline = Date.now() + 3000
+  while (interrupted.length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(interrupted, ['s1', 's1'], 'after AWF closed the request')
+  await broker.close()
+})
