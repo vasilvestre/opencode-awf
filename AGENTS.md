@@ -11,7 +11,7 @@ workflow-like work as proposals.
 
 | Path | Role |
 | --- | --- |
-| `index.js` | Plugin setup: `awf-worker` agent, skills, tools, routing hook, broker, gaps hooks, watchers |
+| `index.js` | Plugin setup: `awf-worker` agent, skills, tools, routing hook, broker, watchers |
 | `lib/workflow-yaml.js` | Minimal workflow YAML reader for name, comments, inputs |
 | `lib/catalog.js` | Runs `awf workflow list`, resolves active pack and paths |
 | `lib/skills.js` | Builds one auto-invoke skill per workflow |
@@ -22,7 +22,9 @@ workflow-like work as proposals.
 | `lib/follow.js` | Run status formatting and bounded log follow |
 | `lib/shim.js` | Writes the executable `opencode` shim |
 | `shim/opencode.cjs` | Intercepts `opencode run`, passes other subcommands through |
-| `lib/gaps.js` | Command classifier, JSONL gap tracker and summary |
+| `lib/history.js` | Reads the OpenCode history, groups repeated shell work, formats the report |
+| `lib/history-worker.js` | Runs that read in its own thread |
+| `lib/verbs.js` | Turns a shell command into program and subcommand names |
 
 ## Hard rules
 
@@ -63,10 +65,12 @@ workflow-like work as proposals.
   `awf_run` call.
 - **The broker binds loopback only and requires a per-run token.** A request
   without a live token gets 403. Never accept a token from the model or args.
-- **No gap record stores prompt text, command lines or secret values.** Records
-  hold the session id, signature names and matched workflow names only.
-- **Gap detection never creates or installs a workflow.** It writes JSONL and
-  the `awf_gaps` tool reads it.
+- **`awf_gaps` never shows a prompt, an argument or a path.** `lib/verbs.js`
+  keeps program and subcommand names only. The report adds counts and session
+  ids.
+- **`awf_gaps` reads and proposes.** It opens the database read only, in a
+  worker thread because the file can weigh gigabytes, and never creates or
+  installs a workflow.
 - **The shim stays CommonJS and never uses `fetch`.** It is installed without an
   extension and runs on the machine's own Node, so `import` breaks it before
   Node 20.19. `fetch` drops a step after 300 seconds.
