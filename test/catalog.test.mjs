@@ -66,6 +66,24 @@ test('falls back to mounted packs when awf workflow list is unavailable', async 
   assert.deepEqual(catalog.workflows.map((workflow) => workflow.name), ['bench-task', 'ask-pr'])
 })
 
+test('a configured packs directory adds the packs awf does not list', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'awf-catalog-explicit-'))
+  const packsDir = join(root, 'packs')
+  makePack(root, 'private', 'rebase-pr', 'name: rebase-pr\nversion: "1.0.0"\ninputs: []\n')
+  makePack(root, 'off', 'fix-ci', 'name: fix-ci\nversion: "1.0.0"\ninputs: []\n')
+  const workflowsDir = join(root, 'workflows')
+  mkdirSync(workflowsDir, { recursive: true })
+  writeFileSync(join(workflowsDir, 'squash-pr.yaml'), 'name: squash-pr\nversion: "1.0.0"\n')
+  const awfBin = fakeAwf(root, [
+    { name: 'off', enabled: false, workflows: ['fix-ci'] },
+    { name: '(global)', workflows: ['squash-pr'] },
+  ])
+  const names = async (explicitPacks) =>
+    (await discoverCatalog({ awfBin, packsDir, workflowsDir, pack: '', explicitPacks })).workflows.map((w) => w.name)
+  assert.deepEqual(await names(true), ['rebase-pr', 'squash-pr'])
+  assert.deepEqual(await names(false), ['squash-pr'])
+})
+
 test('reports an unavailable awf binary without throwing', async () => {
   const catalog = await discoverCatalog({ awfBin: join(tmpdir(), 'missing-awf'), packsDir: '/x', workflowsDir: '/y', pack: '' })
   assert.equal(catalog.available, false)

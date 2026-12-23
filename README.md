@@ -103,7 +103,7 @@ The plugin does nothing when `awf` cannot be found.
 | `awfBin` | `awf` | AWF executable. |
 | `opencodeBin` | resolved from `PATH` | Real `opencode` binary used for non-`run` AWF calls and preflight. |
 | `pack` | `AWF_PACK` | Pack whose copy of a duplicated workflow name wins. |
-| `packsDir` | `~/.local/share/awf/workflow-packs` | Installed workflow packs. |
+| `packsDir` | `~/.local/share/awf/workflow-packs` | Installed workflow packs. When set, its packs are used even if `awf workflow list` does not name them. |
 | `workflowsDir` | `~/.config/awf/workflows` | Global workflows. |
 | `dotsHome` | `DOTS_HOME` | Exported as `DOTS_HOME` to workflow shell steps. |
 | `stateDir` | `STATE_DIR` | Exported as `STATE_DIR` and used as the run working directory. |
