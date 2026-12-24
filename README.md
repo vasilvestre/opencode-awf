@@ -6,6 +6,8 @@ generated skill, starts the workflow from the conversation, and runs each
 agent step in the worker session while the parent session waits for the
 completion notice.
 
+This project is not built by the OpenCode team and is not affiliated with it in any way.
+
 It also records workflow-like work that no workflow caught, as proposals only.
 
 ## What it does
