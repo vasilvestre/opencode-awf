@@ -60,7 +60,7 @@ function harness() {
       transform: async (callback) => {
         toolTransform = callback
         const editor = {
-          add: (tool) => tools.set(tool.name, tool),
+          add: (tool) => tools.set(tool.options?.namespace ? `${tool.options.namespace}_${tool.name}` : tool.name, tool),
           update: () => {},
           remove: (name) => tools.delete(name),
         }
@@ -68,7 +68,7 @@ function harness() {
       },
       reload: async () => {
         const editor = {
-          add: (tool) => tools.set(tool.name, tool),
+          add: (tool) => tools.set(tool.options?.namespace ? `${tool.options.namespace}_${tool.name}` : tool.name, tool),
           update: () => {},
           remove: (name) => tools.delete(name),
         }

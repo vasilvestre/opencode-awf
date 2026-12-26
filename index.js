@@ -268,9 +268,9 @@ export default {
 
     await ctx.tool.transform((editor) => {
       editor.add({
-        name: 'awf_run',
+        name: 'run',
         description: runToolDescription(catalog),
-        options: { codemode: false },
+        options: { namespace: 'awf', codemode: false },
         input: runInputSchema(catalog),
         execute: async (input, context) => {
           await assertMayStart(context)
@@ -364,9 +364,9 @@ export default {
       })
 
       editor.add({
-        name: 'awf_status',
+        name: 'status',
         description: 'Show AWF workflows started by this plugin, their status and log path. Pass a run id for the log tail.',
-        options: { codemode: false },
+        options: { namespace: 'awf', codemode: false },
         input: {
           type: 'object',
           properties: {
@@ -379,11 +379,11 @@ export default {
       })
 
       editor.add({
-        name: 'awf_follow',
+        name: 'follow',
         description:
           'Show an AWF run status and log tail. With waitMs, wait up to 15 seconds for new log output or a status change. ' +
           'The wait is capped so a queued agent step can still run after this tool returns.',
-        options: { codemode: false },
+        options: { namespace: 'awf', codemode: false },
         input: {
           type: 'object',
           properties: {
@@ -401,10 +401,10 @@ export default {
 
       if (config.gaps) {
         editor.add({
-          name: 'awf_gaps',
+          name: 'gaps',
           description:
             'Find shell work that comes back in the local OpenCode history and could become an AWF workflow, ranked by the tokens it would save. Use it when the user asks what to automate. Read only.',
-          options: { codemode: false },
+          options: { namespace: 'awf', codemode: false },
           input: {
             type: 'object',
             properties: {
