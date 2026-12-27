@@ -8,6 +8,8 @@ completion notice.
 
 This project is not built by the OpenCode team and is not affiliated with it in any way.
 
+Only OpenCode v2 is supported. OpenCode v1 is not.
+
 It also records workflow-like work that no workflow caught, as proposals only.
 
 ## What it does
