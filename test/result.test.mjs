@@ -106,3 +106,24 @@ test('a skipped run gives the reason of the workflow', () => {
   const failed = formatRunResult({ workflow: 'squash-pr', runId: 'r', status: 'failed', failure: 'exit 1', logPath: '/tmp/r.log' })
   assert.match(failed, /log \/tmp\/r\.log/, 'a failure keeps its trail')
 })
+
+test('without a notify step, the last line of the last step is the result', () => {
+  const step = (CompletedAt, Output, Status = 'completed') => ({ Status, Output, CompletedAt: `2026-12-27T23:36:${CompletedAt}Z` })
+  const run = (States, Status = 'completed') => ({ Status, States })
+  // Named so that neither the order of the keys nor the raw text of the dates gives the answer.
+  const states = { a: step('50.71', 'log\nsquashed and pushed 4ae0228 to feat/x\n'), b: step('50.7', '4 commits to squash\n') }
+
+  assert.equal(summarizeState(run(states)).summary, 'squashed and pushed 4ae0228 to feat/x')
+  assert.equal(formatRunResult({ workflow: 'squash-pr', runId: 'r', logPath: '/tmp/r.log', ...summarizeState(run(states)) }), [
+    'AWF workflow squash-pr (run r) completed.',
+    'Result: squashed and pushed 4ae0228 to feat/x',
+    'Details, only if asked: awf_status run="r".',
+  ].join('\n'))
+
+  assert.equal(summarizeState(run(states, 'failed')).summary, '', 'a failed run has no result')
+  assert.equal(summarizeState(run(states), ['a']).summary, '', 'an agent step is not quoted')
+  assert.equal(summarizeState(run({ ...states, c: step('51', 'half done', 'failed') })).summary, '', 'nor a failed step')
+  assert.equal(summarizeState(run({ ...states, c: step('51', '') })).summary, '', 'nor the step before a silent one')
+  assert.equal(summarizeState(run({ ...states, notify: step('40', 'Review posted') })).summary, 'Review posted', 'notify wins')
+  assert.equal(summarizeState(run({})).summary, '')
+})
